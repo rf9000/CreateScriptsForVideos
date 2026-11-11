@@ -1,7 +1,7 @@
 import { describe, test, expect, mock } from 'bun:test';
 import { z } from 'zod';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { runAgentStage, agentEnv } from '../../src/services/agent-stage.ts';
+import { runAgentStage, agentEnv, buildStageOptions } from '../../src/services/agent-stage.ts';
 import type { AgentStageDeps, QueryFn } from '../../src/services/agent-stage.ts';
 import { testConfig } from '../helpers/config.ts';
 
@@ -151,5 +151,15 @@ describe('agentEnv', () => {
   test('leaves ANTHROPIC_API_KEY alone when none is configured', () => {
     const env = agentEnv(testConfig(), { ANTHROPIC_API_KEY: 'from-host' });
     expect(env['ANTHROPIC_API_KEY']).toBe('from-host');
+  });
+});
+
+describe('buildStageOptions', () => {
+  test('runs the Claude Code binary named by CLAUDE_CODE_EXECUTABLE_PATH; unset leaves the SDK default', () => {
+    const build = (env: Record<string, string | undefined>) =>
+      buildStageOptions(testConfig(), 'generate', '', {}, new AbortController(), env);
+    expect(build({ CLAUDE_CODE_EXECUTABLE_PATH: '/home/claude/.local/bin/claude' }).pathToClaudeCodeExecutable)
+      .toBe('/home/claude/.local/bin/claude');
+    expect('pathToClaudeCodeExecutable' in build({})).toBe(false);
   });
 });

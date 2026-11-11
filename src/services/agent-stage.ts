@@ -63,6 +63,7 @@ export function buildStageOptions(
   systemAppend: string,
   outputSchema: Record<string, unknown>,
   abortController: AbortController,
+  hostEnv: Record<string, string | undefined> = process.env,
 ): Options {
   const settings = config.stages[stage];
   const options: Options = {
@@ -82,6 +83,9 @@ export function buildStageOptions(
     outputFormat: { type: 'json_schema', schema: outputSchema },
     abortController,
     env: agentEnv(config),
+    // The SDK does not read CLAUDE_CODE_EXECUTABLE_PATH itself: unset, it runs the binary
+    // bundled in its platform package, which the Docker image removes.
+    ...(hostEnv.CLAUDE_CODE_EXECUTABLE_PATH ? { pathToClaudeCodeExecutable: hostEnv.CLAUDE_CODE_EXECUTABLE_PATH } : {}),
   };
   if (config.lspPluginPath) {
     options.plugins = [{ type: 'local', path: config.lspPluginPath }];
