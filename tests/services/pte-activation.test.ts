@@ -1,9 +1,28 @@
 import { describe, test, expect } from 'bun:test';
 import { join } from 'path';
 import {
-  ACTIVATION_APP_DEPENDENCY, ACTIVATION_CALL, ACTIVATION_FILE, ACTIVATION_SOURCE,
-  enforcePteActivation, withActivationCall,
+  ACTIVATION_APP_DEPENDENCY, ACTIVATION_CALL, ACTIVATION_FILE,
+  enforcePteActivation, renderActivationSource, withActivationCall,
 } from '../../src/services/pte-activation.ts';
+import { loadProfiles } from '../../src/products/profile.ts';
+
+const BANKING = loadProfiles('products', '.').find((p) => p.key === 'banking')!;
+
+/** The file the pipeline wrote before product profiles existed. Banking must keep getting exactly this. */
+const EXPECTED_BANKING = `// Written by the pipeline: activates Continia Banking in this company the way Banking's own
+// tests do, through the Continia Core Internal Activation App. Don't edit; it is rewritten.
+codeunit 50099 "Demo Activate Continia"
+{
+    trigger OnRun()
+    var
+        CoreMgt: Codeunit "CTS-CB Core Mgt.";
+        ActivationMgt: Codeunit "CSC Library - Activation Mgt.";
+    begin
+        if not CoreMgt.IsAppActive(false, false) then
+            ActivationMgt.ActivateCompany(CoreMgt.ProductCode(), true);
+    end;
+}
+`;
 
 const INSTALL = `codeunit 50000 "Install Demo Data"
 {
@@ -37,6 +56,23 @@ function fakePte(files: Record<string, string>) {
 
 const banking = { id: '83461f48-dd16-49ea-b00c-e656830c640f', name: 'Continia Banking', publisher: 'Continia Software', version: '29.0.0.0' };
 
+describe('renderActivationSource', () => {
+  test("Banking renders today's file exactly", () => {
+    expect(renderActivationSource(BANKING)).toBe(EXPECTED_BANKING);
+  });
+
+  test('a product without fragments activates by literal code, unguarded', () => {
+    const source = renderActivationSource({
+      name: 'Continia Document Capture', shortName: 'Document Capture', productCode: 'CDC',
+    });
+    expect(source).toContain("        ActivationMgt.ActivateCompany('CDC', true);\n");
+    expect(source).not.toContain('if not');
+    expect(source).toContain('    var\n        ActivationMgt: Codeunit "CSC Library - Activation Mgt.";\n    begin\n');
+    expect(source).toContain("activates Continia Document Capture in this company the way Document Capture's own");
+    expect(source).toContain('codeunit 50099 "Demo Activate Continia"');
+  });
+});
+
 describe('withActivationCall', () => {
   test('puts the call first in OnInstallAppPerCompany, after its var section', () => {
     const out = withActivationCall(INSTALL)!;
@@ -54,16 +90,18 @@ describe('withActivationCall', () => {
 describe('enforcePteActivation', () => {
   test('writes the codeunit, adds the dependency and the call, keeping the rest', () => {
     const { store, io } = fakePte({ 'app.json': JSON.stringify({ dependencies: [banking] }), 'InstallDemoData.Codeunit.al': INSTALL });
-    expect(enforcePteActivation('/pte', io)).toHaveLength(3);
-    expect(store.get(join('/pte', ACTIVATION_FILE))).toBe(ACTIVATION_SOURCE);
+    const changes = enforcePteActivation('/pte', BANKING, io);
+    expect(changes).toHaveLength(3);
+    expect(changes[2]).toBe('the install trigger now activates Banking first');
+    expect(store.get(join('/pte', ACTIVATION_FILE))).toBe(EXPECTED_BANKING);
     expect(JSON.parse(store.get(join('/pte', 'app.json'))!).dependencies).toEqual([banking, { ...ACTIVATION_APP_DEPENDENCY }]);
     expect(store.get(join('/pte', 'InstallDemoData.Codeunit.al'))).toContain(ACTIVATION_CALL);
   });
 
   test('a second run changes nothing', () => {
     const { io } = fakePte({ 'app.json': JSON.stringify({ dependencies: [banking] }), 'InstallDemoData.Codeunit.al': INSTALL });
-    enforcePteActivation('/pte', io);
-    expect(enforcePteActivation('/pte', io)).toEqual([]);
+    enforcePteActivation('/pte', BANKING, io);
+    expect(enforcePteActivation('/pte', BANKING, io)).toEqual([]);
   });
 
   test('an agent-edited activation file is rewritten', () => {
@@ -72,12 +110,12 @@ describe('enforcePteActivation', () => {
       'InstallDemoData.Codeunit.al': withActivationCall(INSTALL)!,
       [ACTIVATION_FILE]: 'codeunit 50099 "Demo Activate Continia" { }',
     });
-    expect(enforcePteActivation('/pte', io)).toEqual([`wrote ${ACTIVATION_FILE}`]);
-    expect(store.get(join('/pte', ACTIVATION_FILE))).toBe(ACTIVATION_SOURCE);
+    expect(enforcePteActivation('/pte', BANKING, io)).toEqual([`wrote ${ACTIVATION_FILE}`]);
+    expect(store.get(join('/pte', ACTIVATION_FILE))).toBe(EXPECTED_BANKING);
   });
 
   test('no install codeunit: throws', () => {
     const { io } = fakePte({ 'app.json': '{}', 'Other.Codeunit.al': 'codeunit 50001 X { }' });
-    expect(() => enforcePteActivation('/pte', io)).toThrow('no install codeunit');
+    expect(() => enforcePteActivation('/pte', BANKING, io)).toThrow('no install codeunit');
   });
 });

@@ -73,7 +73,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     fileExists: mock(() => true),
     readAppName: mock(() => 'Continia Banking Internal Access'),
     enforcePteIdentity: mock((_ptePath: string): string[] => []),
-    enforcePteActivation: mock((_ptePath: string): string[] => []),
+    enforcePteActivation: mock((_ptePath: string, _profile: unknown): string[] => []),
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
     discoverApps: mock(() => [
@@ -414,7 +414,7 @@ describe('runPipeline — country app', () => {
   test('the PTE gets its activation before validate', async () => {
     const { deps, query } = makeDeps();
     await runPipeline(testConfig(), context, {}, deps);
-    expect(deps.enforcePteActivation).toHaveBeenCalledWith(itemPaths(testConfig(), 42).ptePath);
+    expect(deps.enforcePteActivation.mock.calls[0]![0]).toBe(itemPaths(testConfig(), 42).ptePath);
     expect(deps.enforcePteActivation.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[1]!);
   });
 

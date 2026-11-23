@@ -1,13 +1,14 @@
 import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import type { ProductProfile } from '../products/profile.ts';
 
 /**
- * Continia Banking is activated per company. The Continia Core Internal Activation
- * App installs nothing active by itself; Banking's own tests activate through its
+ * A Continia product is activated per company. The Continia Core Internal Activation
+ * App installs nothing active by itself; the products' own tests activate through its
  * "CSC Library - Activation Mgt.", which reads Continia's test PartnerZone login
  * from that app's Key Vault. The PTE does the same, first thing on install, so the
  * demo company is active before the demo data is seeded and before the video
- * opens a Banking page. Written by the pipeline, never by the agent.
+ * opens a page of the product. Written by the pipeline, never by the agent.
  */
 
 export const ACTIVATION_APP_DEPENDENCY = {
@@ -21,20 +22,41 @@ export const ACTIVATION_FILE = 'ActivateContinia.Codeunit.al';
 const ACTIVATION_CODEUNIT = 'Demo Activate Continia';
 export const ACTIVATION_CALL = `Codeunit.Run(Codeunit::"${ACTIVATION_CODEUNIT}");`;
 
-export const ACTIVATION_SOURCE = `// Written by the pipeline: activates Continia Banking in this company the way Banking's own
-// tests do, through the Continia Core Internal Activation App. Don't edit; it is rewritten.
-codeunit 50099 "${ACTIVATION_CODEUNIT}"
-{
-    trigger OnRun()
-    var
-        CoreMgt: Codeunit "CTS-CB Core Mgt.";
-        ActivationMgt: Codeunit "CSC Library - Activation Mgt.";
-    begin
-        if not CoreMgt.IsAppActive(false, false) then
-            ActivationMgt.ActivateCompany(CoreMgt.ProductCode(), true);
-    end;
+/** The profile fields the activation codeunit is built from. */
+export type ActivationProfile = Pick<ProductProfile, 'name' | 'shortName' | 'productCode' | 'activation'>;
+
+/**
+ * The activation codeunit for a product. With the profile's `activation`
+ * fragments it activates only when the product is not active yet, asking the
+ * product for its code. Without them it activates by the literal product code.
+ */
+export function renderActivationSource(profile: ActivationProfile): string {
+  const { activation } = profile;
+  const variables = [
+    ...(activation ? [`        ${activation.variable};`] : []),
+    '        ActivationMgt: Codeunit "CSC Library - Activation Mgt.";',
+  ];
+  const body = activation
+    ? [
+        `        if not ${activation.isActive} then`,
+        `            ActivationMgt.ActivateCompany(${activation.productCode}, true);`,
+      ]
+    : [`        ActivationMgt.ActivateCompany('${profile.productCode.replace(/'/g, "''")}', true);`];
+  return [
+    `// Written by the pipeline: activates ${profile.name} in this company the way ${profile.shortName}'s own`,
+    "// tests do, through the Continia Core Internal Activation App. Don't edit; it is rewritten.",
+    `codeunit 50099 "${ACTIVATION_CODEUNIT}"`,
+    '{',
+    '    trigger OnRun()',
+    '    var',
+    ...variables,
+    '    begin',
+    ...body,
+    '    end;',
+    '}',
+    '',
+  ].join('\n');
 }
-`;
 
 export interface PteIo {
   list: (dir: string) => string[];
@@ -60,12 +82,13 @@ export function withActivationCall(source: string): string | undefined {
 }
 
 /**
- * Make the PTE activate Banking on install: write the activation codeunit, depend on
+ * Make the PTE activate the product on install: write the activation codeunit, depend on
  * the activation app, and run it first in the install trigger. Returns what changed.
  * Throws when the PTE has no install codeunit with OnInstallAppPerCompany.
  */
-export function enforcePteActivation(ptePath: string, io: PteIo = fsIo): string[] {
+export function enforcePteActivation(ptePath: string, profile: ActivationProfile, io: PteIo = fsIo): string[] {
   const changes: string[] = [];
+  const source = renderActivationSource(profile);
 
   const filePath = join(ptePath, ACTIVATION_FILE);
   let current: string | undefined;
@@ -74,8 +97,8 @@ export function enforcePteActivation(ptePath: string, io: PteIo = fsIo): string[
   } catch {
     current = undefined;
   }
-  if (current !== ACTIVATION_SOURCE) {
-    io.write(filePath, ACTIVATION_SOURCE);
+  if (current !== source) {
+    io.write(filePath, source);
     changes.push(`wrote ${ACTIVATION_FILE}`);
   }
 
@@ -96,7 +119,7 @@ export function enforcePteActivation(ptePath: string, io: PteIo = fsIo): string[
   const updated = withActivationCall(install.source)!;
   if (updated !== install.source) {
     io.write(install.path, updated);
-    changes.push('the install trigger now activates Banking first');
+    changes.push(`the install trigger now activates ${profile.shortName} first`);
   }
   return changes;
 }

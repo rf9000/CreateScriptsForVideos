@@ -15,6 +15,7 @@ import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { loadSymbolIndex } from '../video/symbols.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
 import { enforcePteActivation } from './pte-activation.ts';
+import type { ActivationProfile } from './pte-activation.ts';
 
 /**
  * The per-item pipeline. LLM stages (generate, validate, deploy) each run as a
@@ -25,6 +26,18 @@ import { enforcePteActivation } from './pte-activation.ts';
 
 /** GUID of the Continia Core Internal Activation App; Continia products need it on a fresh env. */
 export const ACTIVATION_APP_ID = 'c3755ece-dab0-4d16-987d-040661f18522';
+
+/** Until the pipeline reads the selected product profile. */
+const TEMP_BANKING = {
+  name: 'Continia Banking',
+  shortName: 'Banking',
+  productCode: 'CBA',
+  activation: {
+    variable: 'CoreMgt: Codeunit "CTS-CB Core Mgt."',
+    isActive: 'CoreMgt.IsAppActive(false, false)',
+    productCode: 'CoreMgt.ProductCode()',
+  },
+};
 
 export interface WorkItemContext {
   itemId: number;
@@ -99,7 +112,7 @@ export interface PipelineDeps {
   /** Gives the PTE the Internal Access identity; returns what it changed. */
   enforcePteIdentity: (ptePath: string) => string[];
   /** Makes the PTE activate Continia Banking first on install; returns what it changed. */
-  enforcePteActivation: (ptePath: string) => string[];
+  enforcePteActivation: (ptePath: string, profile: ActivationProfile) => string[];
   discoverApps: (repoPath: string) => ProductApp[];
   makeVideo: (input: Parameters<typeof makeVideo>[0]) => Promise<VideoResult>;
   /** Structure + symbol-name check of recording.yml; writes FastTab hints when clean. */
@@ -122,7 +135,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   makeVideo: (input) => makeVideo(input),
   checkRecording: (itemDir, ptePath) => checkRecording(itemDir, loadSymbolIndex(symbolDirsFor(ptePath))),
   enforcePteIdentity: (ptePath) => enforcePteIdentity(ptePath),
-  enforcePteActivation: (ptePath) => enforcePteActivation(ptePath),
+  enforcePteActivation: (ptePath, profile) => enforcePteActivation(ptePath, profile),
   readAppName: (ptePath) => {
     const app = JSON.parse(readFileSync(join(ptePath, 'app.json'), 'utf-8')) as { name?: unknown };
     if (typeof app.name !== 'string' || !app.name) throw new Error(`no name in ${ptePath}/app.json`);
@@ -329,7 +342,7 @@ export async function runPipeline(
   try {
     const changes = deps.enforcePteIdentity(paths.ptePath);
     if (changes.length) log(`  PTE identity fixed: ${changes.join('; ')}`);
-    const activation = deps.enforcePteActivation(paths.ptePath);
+    const activation = deps.enforcePteActivation(paths.ptePath, TEMP_BANKING);
     if (activation.length) log(`  PTE activation added: ${activation.join('; ')}`);
   } catch (err) {
     return failed(`PTE check failed: ${err instanceof Error ? err.message : String(err)}`);
