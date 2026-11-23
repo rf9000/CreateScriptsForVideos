@@ -50,6 +50,7 @@ function mockWorkItem(overrides: Partial<WorkItemResponse> = {}): WorkItemRespon
       'System.Title': 'Demo merge rules',
       'System.WorkItemType': 'Product Backlog Item',
       'System.Description': 'Show how to create a merge rule.',
+      'System.AreaPath': 'Continia Software\\Continia Banking',
     },
     rev: 1,
     url: 'https://example.com/42',
@@ -87,6 +88,7 @@ function makeDeps(overrides: Partial<ProcessorDeps> = {}): ProcessorDeps {
     recordRun: mock(() => {}),
     fetchUpdates: mock(async () => []),
     trackJob: mock(() => {}),
+    repoExists: mock(() => true),
     ...overrides,
   };
 }
@@ -314,6 +316,7 @@ describe('processItem — brief hygiene', () => {
         'System.Title': 'Demo merge rules',
         'System.WorkItemType': 'Product Backlog Item',
         'System.Description': '<div>Show how to create<br>a merge rule.</div>',
+        'System.AreaPath': 'Continia Software\\Continia Banking',
       },
     });
     await processItem(mockConfig(), item, deps);
@@ -596,7 +599,7 @@ describe('processItem — dashboard stages', () => {
     });
     await processItem(mockConfig(), mockWorkItem(), deps);
     expect(phases(deps)).toEqual(['generate', 'deploy', 'deliver', null]);
-    expect((deps.trackJob as ReturnType<typeof mock>).mock.calls[0]![1]).toEqual({ itemId: 42, title: 'Demo merge rules', mode: 'script' });
+    expect((deps.trackJob as ReturnType<typeof mock>).mock.calls[0]![1]).toEqual({ itemId: 42, title: 'Demo merge rules', mode: 'script', product: 'banking' });
   });
 
   test('takes a failed item off too', async () => {
@@ -609,5 +612,98 @@ describe('processItem — dashboard stages', () => {
     const deps = makeDeps();
     await processItem(mockConfig({ dryRun: true }), mockWorkItem(), deps);
     expect(deps.trackJob).not.toHaveBeenCalled();
+  });
+});
+
+describe('processItem — product selection', () => {
+  const calls = (fn: unknown) => (fn as ReturnType<typeof mock>).mock.calls;
+  const itemAt = (areaPath: string | undefined) =>
+    mockWorkItem({
+      fields: {
+        'System.Title': 'Demo merge rules',
+        'System.Tags': 'create script',
+        ...(areaPath === undefined ? {} : { 'System.AreaPath': areaPath }),
+      },
+    });
+
+  test('passes the selected product to the pipeline, the ledger and the job', async () => {
+    const deps = makeDeps();
+    const result = await processItem(mockConfig(), itemAt('Continia Software\\Continia Banking\\Reconciliation'), deps);
+    expect(result.processed).toBe(true);
+    expect((calls(deps.runPipeline)[0]![1] as { productKey?: string }).productKey).toBe('banking');
+    expect((calls(deps.recordRun)[0]![1] as { product?: string }).product).toBe('banking');
+    expect((calls(deps.trackJob)[0]![1] as { product?: string }).product).toBe('banking');
+  });
+
+  test("an item under no product's area path fails as an attempt", async () => {
+    const deps = makeDeps();
+    const result = await processItem(mockConfig(), itemAt('Continia Software\\Somewhere Else'), deps);
+    expect(result.processed).toBe(false);
+    expect(deps.runPipeline).not.toHaveBeenCalled();
+    expect(deps.fetchComments).not.toHaveBeenCalled();
+    expect(deps.addComment).toHaveBeenCalledTimes(1);
+    const comment = String(calls(deps.addComment)[0]![2]);
+    expect(comment).toContain('Continia Software\\Somewhere Else');
+    expect(comment).toContain('Continia Software\\Continia Banking');
+    expect(deps.removeTag).toHaveBeenCalledWith(expect.anything(), 42, 'create script');
+    expect(deps.recordRun).toHaveBeenCalledTimes(1);
+    const run = calls(deps.recordRun)[0]![1] as { outcome: string; runCostUsd: number; product?: string };
+    expect(run).toMatchObject({ outcome: 'failed', runCostUsd: 0 });
+    expect(run.product).toBeUndefined();
+  });
+
+  test('an item without an area path fails the same way', async () => {
+    const deps = makeDeps();
+    const result = await processItem(mockConfig(), itemAt(undefined), deps);
+    expect(result.processed).toBe(false);
+    expect(result.error).toContain('no area path');
+    expect(deps.runPipeline).not.toHaveBeenCalled();
+    expect(deps.removeTag).toHaveBeenCalledTimes(1);
+  });
+
+  test('an item whose product repo is missing fails as an attempt', async () => {
+    const deps = makeDeps({ repoExists: mock(() => false) });
+    const result = await processItem(mockConfig(), itemAt('Continia Software\\Continia Banking'), deps);
+    expect(result.processed).toBe(false);
+    expect(deps.runPipeline).not.toHaveBeenCalled();
+    const comment = String(calls(deps.addComment)[0]![2]);
+    expect(comment).toContain('continia-banking');
+    expect(comment).toContain('not available on the server');
+    expect(deps.removeTag).toHaveBeenCalledTimes(1);
+    expect((calls(deps.recordRun)[0]![1] as { product?: string }).product).toBe('banking');
+  });
+
+  test('a failed comment on a no-match item still removes the tag', async () => {
+    const deps = makeDeps({ addComment: mock(async () => { throw new Error('ADO down'); }) });
+    const result = await processItem(mockConfig(), itemAt('Elsewhere'), deps);
+    expect(result.processed).toBe(false);
+    expect(deps.removeTag).toHaveBeenCalledTimes(1);
+  });
+
+  test('options.productKey overrides the area path', async () => {
+    const deps = makeDeps();
+    await processItem(mockConfig(), itemAt(undefined), deps, { productKey: 'banking' });
+    expect((calls(deps.runPipeline)[0]![1] as { productKey?: string }).productKey).toBe('banking');
+  });
+
+  test('an unknown options.productKey fails without removing the tag', async () => {
+    const deps = makeDeps();
+    const result = await processItem(mockConfig(), itemAt('Continia Software\\Continia Banking'), deps, { productKey: 'nope' });
+    expect(result.processed).toBe(false);
+    expect(result.error).toMatch(/unknown product "nope"/);
+    expect(deps.runPipeline).not.toHaveBeenCalled();
+    expect(deps.removeTag).not.toHaveBeenCalled();
+    expect(deps.addComment).not.toHaveBeenCalled();
+    expect(deps.recordRun).not.toHaveBeenCalled();
+  });
+
+  test('dry run with no match posts nothing', async () => {
+    const deps = makeDeps();
+    const result = await processItem(mockConfig({ dryRun: true }), itemAt('Elsewhere'), deps);
+    expect(result.processed).toBe(false);
+    expect(deps.addComment).not.toHaveBeenCalled();
+    expect(deps.removeTag).not.toHaveBeenCalled();
+    expect(deps.recordRun).not.toHaveBeenCalled();
+    expect(deps.runPipeline).not.toHaveBeenCalled();
   });
 });

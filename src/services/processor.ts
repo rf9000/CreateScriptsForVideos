@@ -18,6 +18,10 @@ import { appendRun, capError, summarizeError } from './cost-ledger.ts';
 import { jobBoard } from './jobs.ts';
 import type { JobPhase } from './jobs.ts';
 import type { RunRecord } from './cost-ledger.ts';
+import { existsSync } from 'fs';
+import { productByKey } from '../products/profile.ts';
+import type { ProductProfile } from '../products/profile.ts';
+import { selectProduct } from '../products/select.ts';
 
 export interface ProcessorDeps {
   fetchComments: (config: AppConfig, workItemId: number) => Promise<string[]>;
@@ -49,7 +53,13 @@ export interface ProcessorDeps {
   /** The item's revision history, used to find who tagged it. */
   fetchUpdates: (config: AppConfig, workItemId: number) => Promise<WorkItemUpdate[]>;
   /** Show the item's current stage on the dashboard; a null phase takes it off. */
-  trackJob: (config: AppConfig, item: { itemId: number; title: string; mode: ItemMode }, phase: JobPhase | null) => void;
+  trackJob: (
+    config: AppConfig,
+    item: { itemId: number; title: string; mode: ItemMode; product?: string },
+    phase: JobPhase | null,
+  ) => void;
+  /** Whether a product's repo clone is on this machine. */
+  repoExists: (path: string) => boolean;
 }
 
 export const defaultProcessorDeps: ProcessorDeps = {
@@ -65,9 +75,10 @@ export const defaultProcessorDeps: ProcessorDeps = {
   fileSize: (path) => statSync(path).size,
   recordRun: (config, run) => appendRun(config.costLogPath, run),
   fetchUpdates: sdk.getWorkItemUpdates,
+  repoExists: existsSync,
   trackJob: (config, item, phase) => {
     const board = jobBoard(config.jobsPath);
-    if (phase) board.enter(item.itemId, item.title, item.mode, phase);
+    if (phase) board.enter(item.itemId, item.title, item.mode, phase, item.product);
     else board.finish(item.itemId);
   },
 };
@@ -205,15 +216,30 @@ export async function processItem(
 ): Promise<ItemProcessResult> {
   const title = String(item.fields['System.Title'] ?? '(untitled)');
   const mode = options.mode ?? sdk.itemMode(config, item) ?? 'script';
+  // A product named on the command line wins; otherwise the item's area path decides.
+  const areaPath = String(item.fields['System.AreaPath'] ?? '').trim();
+  let product: ProductProfile | undefined;
+  if (options.productKey) {
+    try {
+      product = productByKey(config, options.productKey);
+    } catch (err) {
+      // An operator's typo, not an attempt: nothing is posted and the tag stays.
+      const error = err instanceof Error ? err.message : String(err);
+      log(`  Item #${item.id}: ${error}`);
+      return { itemId: item.id, processed: false, error };
+    }
+  } else {
+    product = selectProduct(config.products, areaPath);
+  }
   // Dry runs write nothing, so they show no stages either.
-  const job = { itemId: item.id, title, mode };
+  const job = { itemId: item.id, title, mode, ...(product ? { product: product.key } : {}) };
   const enter = (phase: JobPhase) => {
     if (!config.dryRun) deps.trackJob(config, job, phase);
   };
   const track: RunTrack = { attempted: false, enter };
   let outcome: ItemProcessResult;
   try {
-    outcome = await runItem(config, item, deps, options, title, mode, track);
+    outcome = await runItem(config, item, deps, options, title, mode, track, areaPath, product);
   } finally {
     if (track.attempted && !config.dryRun) deps.trackJob(config, job, null);
   }
@@ -224,7 +250,7 @@ export async function processItem(
       [config.createScriptTag, config.createVideoTag],
       (msg) => log(`  Item #${item.id}: ${msg}`),
     );
-    safeRecordRun(deps, config, item.id, title, mode, track, outcome, triggeredBy);
+    safeRecordRun(deps, config, item.id, title, mode, track, outcome, triggeredBy, product?.key);
   }
   return outcome;
 }
@@ -240,6 +266,7 @@ function safeRecordRun(
   track: RunTrack,
   outcome: ItemProcessResult,
   triggeredBy: string,
+  product: string | undefined,
 ): void {
   const video = track.result?.video;
   const reason = outcome.error
@@ -254,6 +281,7 @@ function safeRecordRun(
       title,
       outcome: outcome.processed ? 'completed' : 'failed',
       mode,
+      ...(product ? { product } : {}),
       runCostUsd: outcome.costUsd ?? 0,
       stages: track.result?.stages ?? [],
       triggeredBy,
@@ -273,11 +301,25 @@ async function runItem(
   title: string,
   mode: ItemMode,
   track: RunTrack,
+  areaPath: string,
+  product: ProductProfile | undefined,
 ): Promise<ItemProcessResult> {
   log(`Processing item #${item.id}: ${title}`);
   let result: ScriptResult | undefined;
 
   try {
+    // An item no product can serve is a finished attempt: say why and drop the tag,
+    // or it would be rediscovered and fail again on every cycle.
+    const problem = productProblem(config, areaPath, product, deps.repoExists);
+    if (problem) {
+      track.attempted = true;
+      log(`  Item #${item.id}: ${problem}`);
+      if (!config.dryRun) {
+        await deps.addComment(config, item.id, buildFailureComment({ status: 'failed', errorMessage: problem }));
+      }
+      return { itemId: item.id, processed: false, error: problem };
+    }
+
     const { comments, feedback } = splitComments(await deps.fetchComments(config, item.id));
 
     const context: WorkItemContext = {
@@ -287,6 +329,7 @@ async function runItem(
       itemDescription: htmlToText(String(item.fields['System.Description'] ?? '')),
       comments,
       ...(feedback.length > 0 ? { feedback } : {}),
+      ...(product ? { productKey: product.key } : {}),
     };
 
     log(`  Item #${item.id}: Running pipeline...`);
@@ -393,6 +436,25 @@ async function runItem(
       }
     }
   }
+}
+
+/** Why no product can serve this item, or undefined when one can. */
+function productProblem(
+  config: AppConfig,
+  areaPath: string,
+  product: ProductProfile | undefined,
+  repoExists: (path: string) => boolean,
+): string | undefined {
+  if (product) {
+    return repoExists(product.repoPath)
+      ? undefined
+      : `the ${product.name} repo (${product.repoDir}) is not available on the server, so this item cannot be processed`;
+  }
+  const configured = config.products
+    .flatMap((p) => p.areaPaths.map((path) => `"${path}" (${p.name})`))
+    .join(', ');
+  const where = areaPath ? `area path "${areaPath}" belongs to no configured product` : 'the work item has no area path';
+  return `${where}, so there is no product to build a demo for. Configured area paths: ${configured || 'none'}`;
 }
 
 function buildDryRunReport(

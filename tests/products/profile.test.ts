@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { join, resolve } from 'path';
-import { loadProfiles, presentProducts, productByKey } from '../../src/products/profile.ts';
+import { checkProducts, loadProfiles, presentProducts, productByKey } from '../../src/products/profile.ts';
 
 const VALID = {
   key: 'dc',
@@ -119,5 +119,30 @@ describe('presentProducts', () => {
     const split = presentProducts([banking!, dc], (path) => path === dc.repoPath);
     expect(split.present.map((p) => p.key)).toEqual(['dc']);
     expect(split.missing.map((p) => p.key)).toEqual(['banking']);
+  });
+});
+
+describe('checkProducts', () => {
+  const [banking] = loadProfiles('products', '/repos');
+  const dc = { ...banking!, key: 'dc', repoPath: resolve('/repos/dc') };
+
+  test('warns once per product whose repo is missing', () => {
+    const warnings: string[] = [];
+    checkProducts([banking!, dc], (path) => path === banking!.repoPath, (m) => warnings.push(m));
+    expect(warnings).toEqual([`product dc: repo not found at ${dc.repoPath}; its items will fail`]);
+  });
+
+  test('says nothing when every repo is present', () => {
+    const warnings: string[] = [];
+    checkProducts([banking!, dc], () => true, (m) => warnings.push(m));
+    expect(warnings).toEqual([]);
+  });
+
+  test('throws when no product repo is present', () => {
+    expect(() => checkProducts([banking!, dc], () => false, () => {})).toThrow(/no product repo found/);
+  });
+
+  test('throws when there are no products at all', () => {
+    expect(() => checkProducts([], () => true, () => {})).toThrow(/no product profiles/);
   });
 });

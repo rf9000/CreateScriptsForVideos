@@ -220,6 +220,8 @@ function envName(context: WorkItemContext): string {
 export interface PipelineOptions {
   /** Continue from the saved state instead of starting over. */
   resume?: boolean;
+  /** Forces the product (the `--product` flag); the processor uses it instead of the area path. */
+  productKey?: string;
   /** 'video' also records a demo video. Default 'script'. */
   mode?: ItemMode;
   /** Called as each step starts, for the dashboard's stage chips. */

@@ -11,6 +11,8 @@ export interface Job {
   itemId: number;
   title: string;
   mode: ItemMode;
+  /** Key of the item's product profile, when one was selected. */
+  product?: string;
   phase: JobPhase;
   /** When the item entered its current phase. */
   phaseSince: string;
@@ -32,11 +34,11 @@ export class JobBoard {
     private write: (path: string, text: string) => void = writeAtomic,
   ) {}
 
-  enter(itemId: number, title: string, mode: ItemMode, phase: JobPhase): void {
+  enter(itemId: number, title: string, mode: ItemMode, phase: JobPhase, product?: string): void {
     const at = this.now().toISOString();
     const prev = this.jobs.get(itemId);
     this.jobs.set(itemId, {
-      itemId, title, mode, phase,
+      itemId, title, mode, ...(product ? { product } : {}), phase,
       phaseSince: prev?.phase === phase ? prev.phaseSince : at,
       startedAt: prev?.startedAt ?? at,
       updatedAt: at,

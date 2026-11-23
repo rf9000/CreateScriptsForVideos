@@ -122,3 +122,23 @@ export function presentProducts(
   const present = products.filter((p) => exists(p.repoPath));
   return { present, missing: products.filter((p) => !present.includes(p)) };
 }
+
+/**
+ * Start-up check: warn for each product whose repo is not on this machine (its
+ * items will fail with a comment), and throw when no product can be served.
+ */
+export function checkProducts(
+  products: ProductProfile[],
+  exists: (path: string) => boolean = existsSync,
+  warn: (message: string) => void = (message) => console.warn(message),
+): void {
+  if (products.length === 0) throw new Error('no product profiles found; add one under PRODUCTS_DIR');
+  const { present, missing } = presentProducts(products, exists);
+  if (present.length === 0) {
+    const tried = missing.map((p) => `${p.key} at ${p.repoPath}`).join(', ');
+    throw new Error(`no product repo found (looked for ${tried}); set PRODUCT_REPOS_DIR to the folder with the clones`);
+  }
+  for (const product of missing) {
+    warn(`product ${product.key}: repo not found at ${product.repoPath}; its items will fail`);
+  }
+}

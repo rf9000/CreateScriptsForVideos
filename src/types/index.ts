@@ -119,6 +119,8 @@ export interface LedgerRecord {
   title: string;
   outcome: 'completed' | 'failed';
   mode: ItemMode;
+  /** Key of the item's product profile. Absent when no product matched, and in older lines. */
+  product?: string;
   /** The work item's spend so far: this run plus every earlier run on it. */
   costUsd: number;
   /** This run's spend alone. */

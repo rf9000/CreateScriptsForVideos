@@ -26,3 +26,23 @@ describe('JobBoard', () => {
     expect(() => board.enter(1, 't', 'script', 'generate')).not.toThrow();
   });
 });
+
+describe('JobBoard — product', () => {
+  const lastJob = (writes: string[]) => JSON.parse(writes.at(-1)!).jobs[0];
+
+  test('records the product of an item and keeps it across phases', () => {
+    const writes: string[] = [];
+    const board = new JobBoard('/s/jobs.json', () => new Date('2026-10-20T10:00:00Z'), (_p, text) => writes.push(text));
+    board.enter(42, 'Demo', 'script', 'generate', 'banking');
+    expect(lastJob(writes).product).toBe('banking');
+    board.enter(42, 'Demo', 'script', 'deploy', 'banking');
+    expect(lastJob(writes)).toMatchObject({ product: 'banking', phase: 'deploy' });
+  });
+
+  test('an item without a product has no product field', () => {
+    const writes: string[] = [];
+    const board = new JobBoard('/s/jobs.json', () => new Date(), (_p, text) => writes.push(text));
+    board.enter(1, 't', 'script', 'generate');
+    expect('product' in lastJob(writes)).toBe(false);
+  });
+});

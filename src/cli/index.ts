@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 
 import { loadConfig } from '../config/index.ts';
+import { checkProducts } from '../products/profile.ts';
+import { DEFAULT_PRODUCT_KEY } from '../services/pipeline.ts';
 import { startWatcher, runPollCycle } from '../services/watcher.ts';
 import { getWorkItem } from '../sdk/azure-devops-client.ts';
 import { processItem, defaultProcessorDeps } from '../services/processor.ts';
@@ -19,7 +21,7 @@ Commands:
   watch            Start the long-running watcher (polls every N minutes)
   run-once         Run a single poll cycle and exit
   test-item <id>   Process a single work item (dry-run, no ADO writes)
-  test-item --brief <file.md> [--id <n>]
+  test-item --brief <file.md> [--id <n>] [--product <key>]
                    Process a local brief instead (# Title, then description); no ADO at all
   symbols <pte-folder> <page>
                    List a page's real field/action/repeater names (from the PTE's symbols)
@@ -31,22 +33,26 @@ Options:
   --dry-run        Skip Azure DevOps writes. The pipeline still runs at full cost: it provisions a BC environment and publishes apps.
   --resume         (test-item) Continue from the item's saved pipeline state instead of starting over.
   --video          (test-item) Also record the demo video, as if the item were tagged create video.
+  --product <key>  (test-item) Use this product profile instead of the item's area path.
+                   A local brief has no area path: it defaults to banking.
 
 Environment variables:
   AZURE_DEVOPS_PAT          Azure DevOps personal access token (required)
   AZURE_DEVOPS_ORG          Azure DevOps organization name (required)
   AZURE_DEVOPS_PROJECT      Azure DevOps project name (required)
-  AZURE_DEVOPS_AREA_PATH    Area path to scope work items (WIQL UNDER; optional)
+  AZURE_DEVOPS_AREA_PATH    Extra area-path filter (WIQL UNDER; optional). Product area paths come from the profiles.
+  PRODUCTS_DIR              Folder with one product profile per JSON file (default: ./products)
+  PRODUCT_REPOS_DIR         Folder holding the read-only product repo clones (default: .)
   CREATE_SCRIPT_TAG         Tag that opts items in (default: "create script")
   CREATE_VIDEO_TAG          Tag that also records a demo video (default: "create video")
   OPENAI_API_KEY            OpenAI key for video narration (required for video items)
   VIDEO_LOCALE              Narration locale (default: en-US)
   VIDEO_HEADED              Show the browser while recording (default: false)
-  CONTINIA_BANKING_PATH     Read-only continia-banking clone (LSP root)
+  CONTINIA_BANKING_PATH     Overrides where the continia-banking clone is (optional)
   CONTINIA_API_TOKEN        DemoPortal API token for the continia CLI
   CONTINIA_CLI_PATH         continia CLI path or command (default: continia)
-  CONTINIA_ENV_PROFILE_ID   Pin the DemoPortal profile (default: derived from continia-banking's app.json BC version)
-  CONTINIA_ENV_LOCALIZATION Localization of the derived profile and banking country app (default: base)
+  CONTINIA_ENV_PROFILE_ID   Pin the DemoPortal profile (default: derived from the product repo's app.json BC version)
+  CONTINIA_ENV_LOCALIZATION Localization of the derived profile and the product's country app (default: base)
   ENV_READY_TIMEOUT_MINUTES Max wait for a new environment to reach Running (default: 15)
   ANTHROPIC_API_KEY         Anthropic API key (optional; empty = Claude Code OAuth)
   WORKSPACE_OUTPUT_DIR      Writable dir for the generated .md script (default: ./output)
@@ -63,12 +69,19 @@ Environment variables:
   STAGE_<S>_TIMEOUT_MINUTES
 `.trim();
 
+/** Load the configuration and check that at least one product's repo is on this machine. */
+function loadAppConfig(options?: { requireAdo?: boolean }) {
+  const config = loadConfig(process.env, options);
+  checkProducts(config.products, existsSync, (message) => console.warn(`WARNING: ${message}`));
+  return config;
+}
+
 const command = process.argv[2];
 const dryRun = process.argv.includes('--dry-run');
 
 switch (command) {
   case 'watch': {
-    const config = loadConfig();
+    const config = loadAppConfig();
     config.dryRun = dryRun;
     if (dryRun)
       console.log(
@@ -79,7 +92,7 @@ switch (command) {
   }
 
   case 'run-once': {
-    const config = loadConfig();
+    const config = loadAppConfig();
     config.dryRun = dryRun;
     if (dryRun)
       console.log(
@@ -97,9 +110,14 @@ switch (command) {
     const briefIndex = process.argv.indexOf('--brief');
     const briefPath = briefIndex >= 0 ? process.argv[briefIndex + 1] : undefined;
     const itemIdArg = process.argv[3];
+    const productIndex = process.argv.indexOf('--product');
+    const productArg = productIndex >= 0 ? process.argv[productIndex + 1] : undefined;
+    // A local brief has no area path to select a product from.
+    const productKey = productArg ?? (briefPath ? DEFAULT_PRODUCT_KEY : undefined);
     const options = {
       resume: process.argv.includes('--resume'),
       ...(process.argv.includes('--video') ? { mode: 'video' as const } : {}),
+      ...(productKey ? { productKey } : {}),
     };
     let result;
     if (briefPath) {
@@ -112,7 +130,7 @@ switch (command) {
       const idIndex = process.argv.indexOf('--id');
       const id = idIndex >= 0 ? Number(process.argv[idIndex + 1]) : undefined;
       const brief = parseBrief(readFileSync(briefPath, 'utf-8'), briefPath, id);
-      const config = loadConfig(process.env, { requireAdo: false });
+      const config = loadAppConfig({ requireAdo: false });
       config.dryRun = true;
       console.log(`[DRY RUN] Testing brief "${brief.title}" as item #${brief.id} (no ADO; pipeline runs at full cost)\n`);
       result = await processItem(
@@ -123,11 +141,11 @@ switch (command) {
       );
     } else {
       if (!itemIdArg || isNaN(Number(itemIdArg))) {
-        console.error('Usage: create-scripts test-item <work-item-id> | --brief <file.md> [--id <n>] [--resume] [--video]');
+        console.error('Usage: create-scripts test-item <work-item-id> | --brief <file.md> [--id <n>] [--resume] [--video] [--product <key>]');
         process.exitCode = 1;
         break;
       }
-      const config = loadConfig();
+      const config = loadAppConfig();
       config.dryRun = true;
       console.log(
         `[DRY RUN] Testing processing for work item #${itemIdArg} (no ADO writes; pipeline runs at full cost)\n`,
