@@ -249,7 +249,8 @@ export async function runPipeline(
   const previous =
     !options.resume && deps.fileExists(paths.scriptPath) && deps.fileExists(join(paths.ptePath, 'app.json'));
   if (!options.resume) deps.clearState(paths.statePath);
-  const state: PipelineState = (options.resume && deps.loadState(paths.statePath)) || {};
+  const loaded = options.resume ? deps.loadState(paths.statePath) : undefined;
+  const state: PipelineState = loaded || {};
   const save = () => deps.saveState(paths.statePath, state);
   // Resume keeps the mode of the first attempt (the tag is gone by then).
   const mode: ItemMode = options.mode ?? state.mode ?? 'script';
@@ -283,7 +284,8 @@ export async function runPipeline(
   // localization mismatch should fail here, not after generate and validate.
   const enter = (stage: PipelineStage) => options.onStage?.(stage);
   // The product is fixed by the first attempt: its files and environment belong to it.
-  const savedKey = state.productKey;
+  // A state file from before product profiles has no key: it was a Banking run.
+  const savedKey = state.productKey ?? (loaded ? DEFAULT_PRODUCT_KEY : undefined);
   const key = savedKey ?? context.productKey ?? DEFAULT_PRODUCT_KEY;
   if (savedKey && context.productKey && context.productKey !== savedKey) {
     return failed(

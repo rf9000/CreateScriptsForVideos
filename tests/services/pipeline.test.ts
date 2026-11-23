@@ -561,3 +561,26 @@ describe('runPipeline — product profile', () => {
     expect(String(query.mock.calls[0]![0].prompt)).toContain(`- continia-banking repo (read-only): ${banking.repoPath}`);
   });
 });
+
+describe('runPipeline — state files from before product profiles', () => {
+  test('a state file without productKey cannot resume as another product', async () => {
+    const banking = testProducts().find((p) => p.key === 'banking')!;
+    const config = testConfig({ products: [banking, { ...banking, key: 'dc', areaPaths: ['Other'] }] });
+    const saved = { generate: outputs.generate, validate: outputs.validate, profileId: 'profile-1', envId: 'env-1' } as PipelineState;
+    const { deps, query, cli } = makeDeps({ saved });
+    const result = await runPipeline(config, { ...context, productKey: 'dc' }, { resume: true }, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toMatch(/was started as banking/);
+    expect(query).not.toHaveBeenCalled();
+    expect(cli.installAppById).not.toHaveBeenCalled();
+  });
+
+  test('resume with no state file at all takes the product of the item', async () => {
+    const banking = testProducts().find((p) => p.key === 'banking')!;
+    const config = testConfig({ products: [banking, { ...banking, key: 'dc', areaPaths: ['Other'] }] });
+    const { deps, store } = makeDeps();
+    const result = await runPipeline(config, { ...context, productKey: 'dc' }, { resume: true }, deps);
+    expect(result.status).toBe('success');
+    expect(store.get(itemPaths(config, 42).statePath)!.productKey).toBe('dc');
+  });
+});

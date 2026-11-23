@@ -262,6 +262,17 @@ Each phase is shippable on its own. Phases 1 and 2 change nothing for Banking us
 - Video: other products may show first-run dialogs that are not in `STARTUP_DIALOGS`, and the
   activation wizard walker throws when a wizard page needs input (`src/video/bc-session.ts`).
 
+## To settle before a second profile ships (found in the phase 1-2 review)
+
+- Discovery puts the area paths of every profile into one WIQL query. Azure DevOps is believed to
+  reject the whole query when one `UNDER` path does not exist in the project (TF51011), which
+  would stop discovery for every product, Banking included. Not tested against Azure DevOps.
+  Phase 3 must either check each area path once at start-up and drop bad ones with a warning, or
+  query per product and tolerate one failing.
+- The loader's area-path conflict check only lowercases. It should compare by segment like
+  `selectProduct` (so `A\B` and `A\B\` conflict) and name the files in its error.
+- Set `PRODUCT_REPOS_DIR=/repos` in the Dockerfile so the entrypoint and the app share a default.
+
 ## Left to the builder
 
 - The exact Zod schema and TypeScript types for a profile.
