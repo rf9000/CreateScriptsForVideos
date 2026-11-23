@@ -14,11 +14,21 @@ if [ "$(id -u)" = "0" ]; then
   chown -h claude:claude /home/claude/.continia
   chown -R claude:claude /home/claude/.claude 2>/dev/null || true
 
-  # continia-banking is mounted READ-ONLY — verify it's actually there before starting.
-  BANKING="${CONTINIA_BANKING_PATH:-/repos/continia-banking}"
-  if [ ! -d "$BANKING/.git" ]; then
-    echo "ERROR: continia-banking not found at $BANKING"
-    echo "Mount it read-only from the host, e.g.: ~/repos/continia-banking:$BANKING:ro"
+  # Product repos are mounted READ-ONLY under one folder. At least one must be there;
+  # the watcher itself warns about each product whose repo is missing.
+  REPOS="${PRODUCT_REPOS_DIR:-/repos}"
+  found=0
+  if [ -n "${CONTINIA_BANKING_PATH:-}" ] && [ -d "$CONTINIA_BANKING_PATH/.git" ]; then
+    found=1
+  fi
+  for repo in "$REPOS"/*/; do
+    if [ -d "${repo}.git" ]; then
+      found=1
+    fi
+  done
+  if [ "$found" = "0" ]; then
+    echo "ERROR: no product repo found under $REPOS"
+    echo "Mount each one read-only from the host, e.g.: ~/repos/continia-banking:$REPOS/continia-banking:ro"
     exit 1
   fi
 

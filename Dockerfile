@@ -2,7 +2,7 @@ FROM oven/bun:1
 
 WORKDIR /app
 
-# git for the continia-banking clone operations, curl/bash for Claude Code install,
+# git for the product repo clone operations, curl/bash for Claude Code install,
 # libicu for the .NET AL compiler (alc) mounted at runtime — without it alc aborts
 # with a globalization/ICU error inside the container.
 RUN apt-get update && apt-get install -y git curl bash libicu-dev && rm -rf /var/lib/apt/lists/*

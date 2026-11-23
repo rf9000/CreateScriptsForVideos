@@ -11,16 +11,19 @@ services:
     env_file: .env.create-scripts          # secrets: AZURE_DEVOPS_PAT, CONTINIA_API_TOKEN, ANTHROPIC_API_KEY; optional CONTINIA_ENV_LOCALIZATION
     environment:
       # Container-side paths (layout, not secrets — keep them here, not in the env file)
-      CONTINIA_BANKING_PATH: /repos/continia-banking
+      PRODUCT_REPOS_DIR: /repos            # every product repo is mounted under here (see volumes)
       WORKSPACE_OUTPUT_DIR: /app/output
-      PTE_OUTPUT_DIR: /app/output          # MUST be writable and NOT inside continia-banking
+      PTE_OUTPUT_DIR: /app/output          # MUST be writable and NOT inside a product repo
       CONTINIA_ALC_PATH: /opt/al/bin/linux/alc
       LSP_PLUGIN_PATH: /opt/al-lsp-plugin
     volumes:
       # Claude auth comes from ANTHROPIC_API_KEY in .env.create-scripts (API billing);
       # no host ~/.claude OAuth mount needed.
-      # continia-banking: READ-ONLY navigation/LSP/symbol source
+      # Product repos: READ-ONLY navigation/LSP/symbol sources. One mount per product,
+      # at /repos/<repoDir> where repoDir is the value in the product's products/*.json.
       - /home/azureuser/repos/continia-banking:/repos/continia-banking:ro
+      # Further products follow the same pattern (quote paths that contain spaces):
+      # - "/home/azureuser/repos/Document Capture - Extensions:/repos/Document Capture - Extensions:ro"
       # continia CLI (linux build), provisioned on the host (chmod +x there)
       - /home/azureuser/tools/continia-linux:/opt/continia/continia:ro
       # AL compiler: the AL extension's bin/ (pinned 18.0.2293710); whole dir so Analyzers/ resolve

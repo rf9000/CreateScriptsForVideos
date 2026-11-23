@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-CreateScriptsForVideos watches Azure DevOps for work items tagged `create script` and turns each one into a complete demo package for a Continia Banking feature: a Markdown recording script, a demo-data PTE (AL extension), and a running Business Central environment with everything published. `src/services/pipeline.ts` runs each item through generate, validate, provision, activate, deploy and verify. Generate, validate and deploy are separate agent sessions (prompts in `prompts/`, skills in `.claude/skills/`), each with its own model and limits. The environment steps are plain code against the continia CLI.
+CreateScriptsForVideos watches Azure DevOps for work items tagged `create script` and turns each one into a complete demo package for a Continia product feature (Banking today; see `products/`): a Markdown recording script, a demo-data PTE (AL extension), and a running Business Central environment with everything published. `src/services/pipeline.ts` runs each item through generate, validate, provision, activate, deploy and verify. Generate, validate and deploy are separate agent sessions (prompts in `prompts/`, skills in `.claude/skills/`), each with its own model and limits. The environment steps are plain code against the continia CLI.
 
 ## Architecture
 
@@ -18,7 +18,8 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - **Tag-driven queue** — the work-item tag is the queue, removed after each attempt; the only saved state is per-item `pipeline-state.json` for `--resume`
 - **Polling watcher** with graceful SIGINT/SIGTERM shutdown
 - **Staged pipeline** — per-stage model, effort and limits; structured output via JSON schema; resumable via `pipeline-state.json`
-- **Tag-driven discovery** — WIQL narrows to candidates by tag substring + area path; exact tag match in code
+- **Tag-driven discovery** — WIQL narrows to candidates by tag substring + the products' area paths; exact tag match in code
+- **Product profiles** — `products/<key>.json` holds what differs per product (area paths, repo, identity, activation, country apps); the item's area path selects one, and pipeline code reads the profile, never a product constant
 
 ## Commands
 
@@ -29,6 +30,8 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 
 ## File Layout
 
+- `products/` — one product profile per JSON file
+- `src/products/` — profile schema and loader, area path to product
 - `src/config/` — Zod env validation
 - `src/sdk/` — Azure DevOps REST client (WIQL queries, work item CRUD)
 - `src/services/` — processor, watcher, pipeline, agent stages, continia CLI wrapper, pruner
