@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AppConfig, StageName, StageUsage } from '../types/index.ts';
-import { productByKey } from '../products/profile.ts';
 
 /**
  * Runs one LLM stage of the pipeline as its own Agent SDK session: its own
@@ -65,6 +64,8 @@ export function buildStageOptions(
   outputSchema: Record<string, unknown>,
   abortController: AbortController,
   hostEnv: Record<string, string | undefined> = process.env,
+  /** Folders the agent may read besides the output folders: the product repo(s). */
+  readDirs: string[] = [],
 ): Options {
   const settings = config.stages[stage];
   const options: Options = {
@@ -78,7 +79,7 @@ export function buildStageOptions(
     // Project settings load the .claude/skills the stages invoke; they resolve from cwd.
     settingSources: ['project'],
     cwd: process.cwd(),
-    additionalDirectories: [productByKey(config, 'banking').repoPath, config.workspaceOutputDir, config.pteOutputDir],
+    additionalDirectories: [...readDirs, config.workspaceOutputDir, config.pteOutputDir],
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
     outputFormat: { type: 'json_schema', schema: outputSchema },
@@ -106,6 +107,7 @@ export async function runAgentStage<S extends z.ZodType>(
   prompt: string,
   schema: S,
   deps: AgentStageDeps = defaultAgentStageDeps,
+  readDirs: string[] = [],
 ): Promise<StageRun<z.infer<S>>> {
   const settings = config.stages[stage];
   const usage: StageUsage = { stage, model: settings.model, costUsd: 0, turns: 0, durationMs: 0 };
@@ -124,7 +126,7 @@ export async function runAgentStage<S extends z.ZodType>(
     const systemAppend = promptNames.map((name) => deps.readPrompt(name)).join('\n\n');
     // zod stamps $schema: draft 2020-12, which the Claude Code CLI's validator rejects.
     const { $schema: _draft, ...jsonSchema } = z.toJSONSchema(schema) as Record<string, unknown>;
-    const options = buildStageOptions(config, stage, systemAppend, jsonSchema, abortController);
+    const options = buildStageOptions(config, stage, systemAppend, jsonSchema, abortController, process.env, readDirs);
 
     log(`  Stage ${stage}: starting (${settings.model}${settings.effort ? `, effort ${settings.effort}` : ''})`);
     let structured: unknown;

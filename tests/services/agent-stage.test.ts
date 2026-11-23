@@ -32,6 +32,20 @@ function deps(messages: SDKMessage[] | QueryFn) {
 }
 
 describe('runAgentStage', () => {
+  test('gives the agent the read directories ahead of the output folders', async () => {
+    const d = deps([success({ status: 'success', note: '' })]);
+    await runAgentStage(testConfig(), 'generate', ['g'], 'p', schema, d, ['/repos/a product', '/repos/b']);
+    const { options } = d.query.mock.calls[0]![0] as { options: Options };
+    expect(options.additionalDirectories).toEqual(['/repos/a product', '/repos/b', '/work/output', '/work/pte']);
+  });
+
+  test('no read directories: only the output folders', async () => {
+    const d = deps([success({ status: 'success', note: '' })]);
+    await runAgentStage(testConfig(), 'generate', ['g'], 'p', schema, d);
+    const { options } = d.query.mock.calls[0]![0] as { options: Options };
+    expect(options.additionalDirectories).toEqual(['/work/output', '/work/pte']);
+  });
+
   test('returns validated structured output and usage', async () => {
     const d = deps([success({ status: 'success', note: 'ok' })]);
     const run = await runAgentStage(testConfig(), 'generate', ['invariants', 'generate'], 'brief', schema, d);

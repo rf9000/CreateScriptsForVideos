@@ -6,6 +6,8 @@ import type { PipelineDeps, PipelineState, WorkItemContext } from '../../src/ser
 import type { ContiniaCli } from '../../src/services/continia-cli.ts';
 import type { QueryFn } from '../../src/services/agent-stage.ts';
 import { testConfig } from '../helpers/config.ts';
+import { testProducts } from '../helpers/products.ts';
+import type { ProductProfile } from '../../src/products/profile.ts';
 
 const context: WorkItemContext = {
   itemId: 42,
@@ -449,5 +451,113 @@ describe('runPipeline — continia credentials in prompts', () => {
       expect(String(call[0].prompt)).not.toContain('--auth-method api-token');
       expect(String(call[0].prompt)).toContain('already signed in');
     }
+  });
+});
+
+describe('runPipeline — product profile', () => {
+  const banking = testProducts().find((p) => p.key === 'banking')!;
+  const statePath = itemPaths(testConfig(), 42).statePath;
+  /** A second product next to Banking, built from it. */
+  const withProduct = (extra: Partial<ProductProfile>) =>
+    testConfig({ products: [banking, { ...banking, areaPaths: ['Other'], ...extra }] });
+  const dc = { key: 'dc', name: 'Continia Document Capture', dataAppIdentity: undefined };
+
+  test('a fresh run saves the product key', async () => {
+    const { deps, store } = makeDeps();
+    await runPipeline(testConfig(), { ...context, productKey: 'banking' }, {}, deps);
+    expect(store.get(statePath)!.productKey).toBe('banking');
+  });
+
+  test('a run without a product key is a Banking run', async () => {
+    const { deps, store } = makeDeps();
+    await runPipeline(testConfig(), context, {}, deps);
+    expect(store.get(statePath)!.productKey).toBe('banking');
+  });
+
+  test('resume keeps the saved product', async () => {
+    const { deps, store } = makeDeps({ saved: { productKey: 'banking' } });
+    const result = await runPipeline(testConfig(), context, { resume: true }, deps);
+    expect(result.status).toBe('success');
+    expect(store.get(statePath)!.productKey).toBe('banking');
+  });
+
+  test('a state file without productKey resumes as Banking', async () => {
+    const saved = { generate: outputs.generate, validate: outputs.validate, profileId: 'profile-1', envId: 'env-1', activated: true } as PipelineState;
+    const { deps, store, cli } = makeDeps({ saved });
+    const result = await runPipeline(testConfig(), context, { resume: true }, deps);
+    expect(result.status).toBe('success');
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+    expect(deps.enforcePteIdentity.mock.calls[0]![1]).toEqual(banking.dataAppIdentity);
+    expect(deps.enforcePteActivation.mock.calls[0]![1]).toMatchObject({ shortName: 'Banking', productCode: 'CBA' });
+    expect(store.get(statePath)!.productKey).toBe('banking');
+  });
+
+  test('resume with a different product than the saved one fails', async () => {
+    const { deps, query } = makeDeps({ saved: { productKey: 'banking' } });
+    const result = await runPipeline(withProduct({ key: 'dc' }), { ...context, productKey: 'dc' }, { resume: true }, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toMatch(/was started as banking/);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  test('an unknown product key fails before generate', async () => {
+    const { deps, query } = makeDeps();
+    const result = await runPipeline(testConfig(), { ...context, productKey: 'nope' }, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toContain('unknown product "nope"');
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  test('a product without dataAppIdentity is rejected before generate', async () => {
+    const { deps, query, cli } = makeDeps();
+    const result = await runPipeline(withProduct(dc), { ...context, productKey: 'dc' }, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toMatch(/public-only mode/);
+    expect(query).not.toHaveBeenCalled();
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('a product with requires is rejected before generate', async () => {
+    const { deps, query } = makeDeps();
+    const result = await runPipeline(withProduct({ key: 'dn', requires: [['dc', 'do']] }), { ...context, productKey: 'dn' }, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toMatch(/required products/);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  test('the agent stages get the product repo, and only it, as a read directory', async () => {
+    const { deps, query } = makeDeps();
+    const other = { key: 'other', repoPath: '/repos/other-product' };
+    await runPipeline(withProduct(other), context, {}, deps);
+    expect(query.mock.calls.length).toBe(3);
+    for (const call of query.mock.calls) {
+      const dirs = call[0].options.additionalDirectories as string[];
+      expect(dirs[0]).toBe(banking.repoPath);
+      expect(dirs).not.toContain('/repos/other-product');
+    }
+  });
+
+  test('reads the repo, the country pattern and the paths block from the selected product', async () => {
+    const { deps, query, cli } = makeDeps();
+    const other = {
+      key: 'other', repoDir: 'Other Product - Extensions', repoPath: '/repos/Other Product - Extensions',
+      localizationAppPattern: '{CC}', fallbackLocalization: undefined,
+    };
+    deps.discoverApps.mockImplementation(() => [
+      { dir: 'Cloud', name: 'Other', id: 'main-id', application: '29.0.0.0' },
+      { dir: 'DK', name: 'Other DK', id: 'other-dk-id', application: '29.0.0.0' },
+    ]);
+    await runPipeline(withProduct(other), { ...context, productKey: 'other' }, {}, deps);
+    expect(deps.discoverApps).toHaveBeenCalledWith('/repos/Other Product - Extensions');
+    expect(String(query.mock.calls[0]![0].prompt)).toContain('- Other Product - Extensions repo (read-only): ');
+    expect((query.mock.calls[0]![0].options.additionalDirectories as string[])[0]).toBe('/repos/Other Product - Extensions');
+    // 'base' has no country app here and the product has no fallback: nothing but the activation app is installed.
+    expect(cli.installAppById.mock.calls.map((c) => c[1])).toEqual([ACTIVATION_APP_ID]);
+  });
+
+  test("Banking's paths block is unchanged", async () => {
+    const { deps, query } = makeDeps();
+    await runPipeline(testConfig(), context, {}, deps);
+    expect(String(query.mock.calls[0]![0].prompt)).toContain(`- continia-banking repo (read-only): ${banking.repoPath}`);
   });
 });

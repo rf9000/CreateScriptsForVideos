@@ -3,7 +3,7 @@ import { satisfiesBcVersion, selectBcVersion } from '../utils/bc-version.ts';
 
 /**
  * Pick the DemoPortal profile for a fresh environment: the lowest published BC
- * version that satisfies what continia-banking's app.json files require, in the
+ * version that satisfies what the product repo's app.json files require, in the
  * configured localization. Tracking app.json (not the newest catalogue entry)
  * keeps a newly published BC version from silently retargeting every demo.
  * Ported from DevOpsCoder's env-provision stage.
@@ -18,7 +18,7 @@ export async function selectProfile(
   const chosen = selectBcVersion(requiredVersion, available);
   if (!chosen) {
     throw new Error(
-      `no DemoPortal profile version satisfies BC ${requiredVersion} required by continia-banking ` +
+      `no DemoPortal profile version satisfies BC ${requiredVersion} required by the product repo ` +
         `(available: ${available.join(', ') || 'none'}). Set CONTINIA_ENV_PROFILE_ID to pin one.`,
     );
   }

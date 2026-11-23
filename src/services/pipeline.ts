@@ -14,7 +14,7 @@ import type { VideoResult } from '../video/make-video.ts';
 import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { loadSymbolIndex } from '../video/symbols.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
-import type { AppIdentity } from '../products/profile.ts';
+import type { AppIdentity, ProductProfile } from '../products/profile.ts';
 import { productByKey } from '../products/profile.ts';
 import { enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
@@ -29,23 +29,8 @@ import type { ActivationProfile } from './pte-activation.ts';
 /** GUID of the Continia Core Internal Activation App; Continia products need it on a fresh env. */
 export const ACTIVATION_APP_ID = 'c3755ece-dab0-4d16-987d-040661f18522';
 
-/** Until the pipeline reads the selected product profile. */
-const TEMP_BANKING = {
-  name: 'Continia Banking',
-  shortName: 'Banking',
-  productCode: 'CBA',
-  activation: {
-    variable: 'CoreMgt: Codeunit "CTS-CB Core Mgt."',
-    isActive: 'CoreMgt.IsAppActive(false, false)',
-    productCode: 'CoreMgt.ProductCode()',
-  },
-};
-
-const TEMP_BANKING_IDENTITY: AppIdentity = {
-  id: '6e549e35-d1b2-4878-a37a-a736c22f35bf',
-  name: 'Continia Banking Internal Access',
-  publisher: 'Continia Software Partner',
-};
+/** The product of an item that names none: every item was a Banking item before product profiles. */
+export const DEFAULT_PRODUCT_KEY = 'banking';
 
 export interface WorkItemContext {
   itemId: number;
@@ -56,6 +41,8 @@ export interface WorkItemContext {
   comments: string[];
   /** Human comments posted after the pipeline's last post: corrections to the previous run, oldest first. */
   feedback?: string[];
+  /** Key of the product profile the item belongs to. Absent = banking. */
+  productKey?: string;
 }
 
 export const generateOutputSchema = z.object({
@@ -106,6 +93,8 @@ export interface PipelineState {
   recordingChecked?: boolean;
   /** The country app (e.g. Continia Banking - W1) is installed from the catalogue. */
   countryAppInstalled?: boolean;
+  /** Product of the first attempt, so a resume keeps it. Absent in older files = banking. */
+  productKey?: string;
 }
 
 export interface PipelineDeps {
@@ -117,9 +106,9 @@ export interface PipelineDeps {
   clearState: (path: string) => void;
   fileExists: (path: string) => boolean;
   readAppName: (ptePath: string) => string;
-  /** Gives the PTE the Internal Access identity; returns what it changed. */
+  /** Gives the PTE the product's internal-access identity; returns what it changed. */
   enforcePteIdentity: (ptePath: string, identity: AppIdentity) => string[];
-  /** Makes the PTE activate Continia Banking first on install; returns what it changed. */
+  /** Makes the PTE activate the product first on install; returns what it changed. */
   enforcePteActivation: (ptePath: string, profile: ActivationProfile) => string[];
   discoverApps: (repoPath: string) => ProductApp[];
   makeVideo: (input: Parameters<typeof makeVideo>[0]) => Promise<VideoResult>;
@@ -214,10 +203,10 @@ function previousRunBlock(paths: ItemPaths): string {
   ].join('\n');
 }
 
-function pathsBlock(config: AppConfig, paths: ItemPaths): string {
+function pathsBlock(config: AppConfig, product: ProductProfile, paths: ItemPaths): string {
   return [
     '## Paths for this item',
-    `- continia-banking repo (read-only): ${resolve(productByKey(config, 'banking').repoPath)}`,
+    `- ${product.repoDir} repo (read-only): ${resolve(product.repoPath)}`,
     `- Recording script file: ${paths.scriptPath}`,
     `- PTE folder (app.json goes directly here): ${paths.ptePath}`,
     `- continia CLI: \`${config.continiaCliPath} <command>\` (already signed in; no --auth-method or --token)`,
@@ -291,27 +280,49 @@ export async function runPipeline(
   // Resolve the profile before any agent spends money: a version or
   // localization mismatch should fail here, not after generate and validate.
   const enter = (stage: PipelineStage) => options.onStage?.(stage);
-  const bankingApps = deps.discoverApps(productByKey(config, 'banking').repoPath);
-  const countryDir = countryAppDir(
-    bankingApps,
-    { localizationAppPattern: 'banking-{cc}', fallbackLocalization: 'w1' },
-    config.envLocalization,
-  );
+  // The product is fixed by the first attempt: its files and environment belong to it.
+  const savedKey = state.productKey;
+  const key = savedKey ?? context.productKey ?? DEFAULT_PRODUCT_KEY;
+  if (savedKey && context.productKey && context.productKey !== savedKey) {
+    return failed(
+      `item #${context.itemId} was started as ${savedKey} and cannot resume as ${context.productKey}; run it again without --resume`,
+    );
+  }
+  let product: ProductProfile;
+  try {
+    product = productByKey(config, key);
+  } catch (err) {
+    return failed(err instanceof Error ? err.message : String(err));
+  }
+  const identity = product.dataAppIdentity;
+  if (!identity) {
+    return failed(
+      `product "${product.key}" has no internal-access identity, and public-only mode is not supported yet`,
+    );
+  }
+  if (product.requires.length) {
+    return failed(`product "${product.key}" needs required products, which is not supported yet`);
+  }
+  state.productKey = product.key;
+  const readDirs = [product.repoPath];
+
+  const productApps = deps.discoverApps(product.repoPath);
+  const countryDir = countryAppDir(productApps, product, config.envLocalization);
   if (!state.envId && !state.profileId) {
     enter('profile');
     try {
       if (config.envProfileId) {
         state.profileId = config.envProfileId;
       } else {
-        const required = requiredBcVersion(bankingApps);
+        const required = requiredBcVersion(productApps);
         if (!required) {
           return failed(
-            `no app.json under ${productByKey(config, 'banking').repoPath} declares "application" or "platform"; ` +
+            `no app.json under ${product.repoPath} declares "application" or "platform"; ` +
               'set CONTINIA_ENV_PROFILE_ID to pin a profile',
           );
         }
         const profile = await selectProfile(cli, required, config.envLocalization, (m) => log(`  ${m}`));
-        log(`  continia-banking requires BC ${required}: using ${profile.description || profile.id} (${profile.id})`);
+        log(`  ${product.repoDir} requires BC ${required}: using ${profile.description || profile.id} (${profile.id})`);
         state.profileId = profile.id;
       }
     } catch (err) {
@@ -320,7 +331,7 @@ export async function runPipeline(
   }
 
   const brief = buildBrief(context);
-  const where = pathsBlock(config, paths);
+  const where = pathsBlock(config, product, paths);
 
   // A. Generate: research, PTE, recording script.
   if (!state.generate) {
@@ -333,6 +344,7 @@ export async function runPipeline(
       previous ? `${brief}\n\n${where}\n\n${previousRunBlock(paths)}` : `${brief}\n\n${where}`,
       generateOutputSchema,
       deps.stageDeps,
+      readDirs,
     );
     if (!record(run)) return failed(run.error);
     if (run.output.status === 'failed') {
@@ -344,13 +356,13 @@ export async function runPipeline(
     save();
   }
 
-  // The PTE sees internal objects only with the identity continia-banking grants
+  // The PTE sees internal objects only with the identity the product repo grants
   // through internalsVisibleTo. Enforced in code on every run, resumes included,
   // so an older or slightly wrong app.json never reaches deploy.
   try {
-    const changes = deps.enforcePteIdentity(paths.ptePath, TEMP_BANKING_IDENTITY);
+    const changes = deps.enforcePteIdentity(paths.ptePath, identity);
     if (changes.length) log(`  PTE identity fixed: ${changes.join('; ')}`);
-    const activation = deps.enforcePteActivation(paths.ptePath, TEMP_BANKING);
+    const activation = deps.enforcePteActivation(paths.ptePath, product);
     if (activation.length) log(`  PTE activation added: ${activation.join('; ')}`);
   } catch (err) {
     return failed(`PTE check failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -366,6 +378,7 @@ export async function runPipeline(
       `${brief}\n\n${where}`,
       validateOutputSchema,
       deps.stageDeps,
+      readDirs,
     );
     if (!record(run)) return failed(run.error);
     state.validate = run.output;
@@ -397,12 +410,12 @@ export async function runPipeline(
       save();
     }
 
-    // Banking's activation requires its country app (Continia Banking - W1 for base), so the
+    // A product's activation can require its country app (Continia Banking - W1 for base), so the
     // country app's dependencies and the app itself go on before the PTE, which activates.
     if (!state.countryAppInstalled && countryDir) {
-      const country = bankingApps.find((app) => app.dir === countryDir);
+      const country = productApps.find((app) => app.dir === countryDir);
       if (!country?.id) return failed(`no app id in ${countryDir}/app.json`);
-      await cli.installDependencies(state.envId, countryDir, resolve(productByKey(config, 'banking').repoPath));
+      await cli.installDependencies(state.envId, countryDir, resolve(product.repoPath));
       const install = await cli.installAppById(state.envId, country.id);
       if (!install.installed) {
         return failed(`country app "${country.name}" install failed (${install.reasonCode ?? 'no reason code'})`);
@@ -433,6 +446,7 @@ export async function runPipeline(
       deployPrompt,
       deployOutputSchema,
       deps.stageDeps,
+      readDirs,
     );
     if (!record(run)) return failed(run.error);
     if (run.output.status === 'failed') {
@@ -470,7 +484,7 @@ export async function runPipeline(
         `- Look up a page's real names: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>"\``,
         `- Check your recording: \`bun src/cli/index.ts recording-check "${itemDir}" "${paths.ptePath}"\``,
       ].join('\n\n');
-      const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps);
+      const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps, readDirs);
       if (!record(run)) return videoFailed(run.error);
       if (run.output.status === 'failed') return videoFailed(run.output.errorMessage || 'recording stage failed without a message');
       const problems = deps.checkRecording(itemDir, paths.ptePath);
