@@ -76,7 +76,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     enforcePteActivation: mock((_ptePath: string): string[] => []),
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
-    discoverBankingApps: mock(() => [
+    discoverApps: mock(() => [
       { dir: 'base-application', name: 'Continia Banking', application: '29.0.0.0', platform: '29.0.0.0' },
       { dir: 'banking-dk', name: 'Continia Banking DK', id: 'dk-app-id', application: '29.0.0.0' },
       { dir: 'banking-w1', name: 'Continia Banking W1', id: 'w1-app-id', application: '29.0.0.0' },
@@ -190,7 +190,7 @@ describe('runPipeline', () => {
 
   test('fails when continia-banking declares no BC version and nothing is pinned', async () => {
     const { deps, query } = makeDeps();
-    deps.discoverBankingApps.mockImplementation(() => []);
+    deps.discoverApps.mockImplementation(() => []);
     const result = await runPipeline(testConfig({ envProfileId: '' }), context, {}, deps);
     expect(result.errorMessage).toContain('CONTINIA_ENV_PROFILE_ID');
     expect(query).not.toHaveBeenCalled();

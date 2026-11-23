@@ -7,8 +7,8 @@ import type { AgentStageDeps, StageRun } from './agent-stage.ts';
 import { createContiniaCli, waitForRunning } from './continia-cli.ts';
 import type { ContiniaCli } from './continia-cli.ts';
 import { selectProfile } from './profile-selection.ts';
-import { countryAppDir, discoverBankingApps, requiredBcVersion } from '../utils/banking-repo.ts';
-import type { BankingApp } from '../utils/banking-repo.ts';
+import { countryAppDir, discoverApps, requiredBcVersion } from '../utils/product-repo.ts';
+import type { ProductApp } from '../utils/product-repo.ts';
 import { makeVideo } from '../video/make-video.ts';
 import type { VideoResult } from '../video/make-video.ts';
 import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
@@ -100,7 +100,7 @@ export interface PipelineDeps {
   enforcePteIdentity: (ptePath: string) => string[];
   /** Makes the PTE activate Continia Banking first on install; returns what it changed. */
   enforcePteActivation: (ptePath: string) => string[];
-  discoverBankingApps: (repoPath: string) => BankingApp[];
+  discoverApps: (repoPath: string) => ProductApp[];
   makeVideo: (input: Parameters<typeof makeVideo>[0]) => Promise<VideoResult>;
   /** Structure + symbol-name check of recording.yml; writes FastTab hints when clean. */
   checkRecording: (itemDir: string, ptePath: string) => string[];
@@ -118,7 +118,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   },
   clearState: (path) => rmSync(path, { force: true }),
   fileExists: existsSync,
-  discoverBankingApps,
+  discoverApps,
   makeVideo: (input) => makeVideo(input),
   checkRecording: (itemDir, ptePath) => checkRecording(itemDir, loadSymbolIndex(symbolDirsFor(ptePath))),
   enforcePteIdentity: (ptePath) => enforcePteIdentity(ptePath),
@@ -270,8 +270,12 @@ export async function runPipeline(
   // Resolve the profile before any agent spends money: a version or
   // localization mismatch should fail here, not after generate and validate.
   const enter = (stage: PipelineStage) => options.onStage?.(stage);
-  const bankingApps = deps.discoverBankingApps(config.continiaBankingPath);
-  const countryDir = countryAppDir(bankingApps, config.envLocalization);
+  const bankingApps = deps.discoverApps(config.continiaBankingPath);
+  const countryDir = countryAppDir(
+    bankingApps,
+    { localizationAppPattern: 'banking-{cc}', fallbackLocalization: 'w1' },
+    config.envLocalization,
+  );
   if (!state.envId && !state.profileId) {
     enter('profile');
     try {

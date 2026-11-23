@@ -1,14 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative, resolve, sep } from 'path';
 import { maxBcVersion } from './bc-version.ts';
+import type { ProductProfile } from '../products/profile.ts';
 
 /**
- * Read-only facts about the continia-banking clone: which BC version its apps
+ * Read-only facts about a product repo clone: which BC version its apps
  * target, and which country app matches a localization. Adapted from
  * DevOpsCoder's al-app-graph.
  */
 
-export interface BankingApp {
+export interface ProductApp {
   /** Repo-relative directory, forward slashes. */
   dir: string;
   name: string;
@@ -18,12 +19,13 @@ export interface BankingApp {
   platform?: string;
 }
 
-const SKIP_DIRS = new Set(['.git', '.alpackages', 'node_modules', '.vscode', '.claude']);
+/** Dot folders hold caches and vendored sources (.alpackages, .dependencies), never an app of the product. */
+const skipDir = (name: string) => name.startsWith('.') || name === 'node_modules';
 const MAX_APP_DEPTH = 3;
 
-export function discoverBankingApps(repoPath: string): BankingApp[] {
+export function discoverApps(repoPath: string): ProductApp[] {
   const root = resolve(repoPath);
-  const apps: BankingApp[] = [];
+  const apps: ProductApp[] = [];
 
   const walk = (absDir: string, depth: number): void => {
     if (depth > MAX_APP_DEPTH) return;
@@ -52,7 +54,7 @@ export function discoverBankingApps(repoPath: string): BankingApp[] {
       return;
     }
     for (const entry of entries) {
-      if (SKIP_DIRS.has(entry)) continue;
+      if (skipDir(entry)) continue;
       const abs = join(absDir, entry);
       try {
         if (statSync(abs).isDirectory()) walk(abs, depth + 1);
@@ -67,7 +69,7 @@ export function discoverBankingApps(repoPath: string): BankingApp[] {
 }
 
 /** Highest `application` / `platform` version any app declares; the env must satisfy it. */
-export function requiredBcVersion(apps: BankingApp[]): string | undefined {
+export function requiredBcVersion(apps: ProductApp[]): string | undefined {
   const declared: string[] = [];
   for (const app of apps) {
     if (app.application) declared.push(app.application);
@@ -77,12 +79,22 @@ export function requiredBcVersion(apps: BankingApp[]): string | undefined {
 }
 
 /**
- * The `banking-<cc>` country app for a localization (`base` maps to
- * `banking-w1`), falling back to `banking-w1` when the country has no app.
+ * The country app for a localization: the top-level folder the profile's
+ * pattern names for that country (`banking-{cc}` gives `banking-dk`), else the
+ * one for the profile's fallback country. `base` and an empty localization go
+ * straight to the fallback. Undefined when neither exists.
  */
-export function countryAppDir(apps: BankingApp[], localization: string): string | undefined {
+export function countryAppDir(
+  apps: ProductApp[],
+  profile: Pick<ProductProfile, 'localizationAppPattern' | 'fallbackLocalization'>,
+  localization: string,
+): string | undefined {
+  const byCc = (code: string | undefined) => {
+    if (!code) return undefined;
+    const wanted = profile.localizationAppPattern.replace(/\{cc\}/gi, code).toLowerCase();
+    return apps.find((a) => a.dir.toLowerCase() === wanted);
+  };
   const cc = localization.trim().toLowerCase();
-  const wanted = cc === '' || cc === 'base' ? 'w1' : cc;
-  const byCc = (code: string) => apps.find((a) => a.dir.toLowerCase() === `banking-${code}`);
-  return (byCc(wanted) ?? byCc('w1'))?.dir;
+  const own = cc === '' || cc === 'base' ? undefined : byCc(cc);
+  return (own ?? byCc(profile.fallbackLocalization?.toLowerCase()))?.dir;
 }
