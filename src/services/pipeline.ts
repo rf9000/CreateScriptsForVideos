@@ -14,6 +14,7 @@ import type { VideoResult } from '../video/make-video.ts';
 import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { loadSymbolIndex } from '../video/symbols.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
+import type { AppIdentity } from '../products/profile.ts';
 import { enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
 
@@ -37,6 +38,12 @@ const TEMP_BANKING = {
     isActive: 'CoreMgt.IsAppActive(false, false)',
     productCode: 'CoreMgt.ProductCode()',
   },
+};
+
+const TEMP_BANKING_IDENTITY: AppIdentity = {
+  id: '6e549e35-d1b2-4878-a37a-a736c22f35bf',
+  name: 'Continia Banking Internal Access',
+  publisher: 'Continia Software Partner',
 };
 
 export interface WorkItemContext {
@@ -110,7 +117,7 @@ export interface PipelineDeps {
   fileExists: (path: string) => boolean;
   readAppName: (ptePath: string) => string;
   /** Gives the PTE the Internal Access identity; returns what it changed. */
-  enforcePteIdentity: (ptePath: string) => string[];
+  enforcePteIdentity: (ptePath: string, identity: AppIdentity) => string[];
   /** Makes the PTE activate Continia Banking first on install; returns what it changed. */
   enforcePteActivation: (ptePath: string, profile: ActivationProfile) => string[];
   discoverApps: (repoPath: string) => ProductApp[];
@@ -134,7 +141,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   discoverApps,
   makeVideo: (input) => makeVideo(input),
   checkRecording: (itemDir, ptePath) => checkRecording(itemDir, loadSymbolIndex(symbolDirsFor(ptePath))),
-  enforcePteIdentity: (ptePath) => enforcePteIdentity(ptePath),
+  enforcePteIdentity: (ptePath, identity) => enforcePteIdentity(ptePath, identity),
   enforcePteActivation: (ptePath, profile) => enforcePteActivation(ptePath, profile),
   readAppName: (ptePath) => {
     const app = JSON.parse(readFileSync(join(ptePath, 'app.json'), 'utf-8')) as { name?: unknown };
@@ -340,7 +347,7 @@ export async function runPipeline(
   // through internalsVisibleTo. Enforced in code on every run, resumes included,
   // so an older or slightly wrong app.json never reaches deploy.
   try {
-    const changes = deps.enforcePteIdentity(paths.ptePath);
+    const changes = deps.enforcePteIdentity(paths.ptePath, TEMP_BANKING_IDENTITY);
     if (changes.length) log(`  PTE identity fixed: ${changes.join('; ')}`);
     const activation = deps.enforcePteActivation(paths.ptePath, TEMP_BANKING);
     if (activation.length) log(`  PTE activation added: ${activation.join('; ')}`);

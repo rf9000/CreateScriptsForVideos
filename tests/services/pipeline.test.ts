@@ -72,7 +72,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     clearState: mock(() => {}),
     fileExists: mock(() => true),
     readAppName: mock(() => 'Continia Banking Internal Access'),
-    enforcePteIdentity: mock((_ptePath: string): string[] => []),
+    enforcePteIdentity: mock((_ptePath: string, _identity: unknown): string[] => []),
     enforcePteActivation: mock((_ptePath: string, _profile: unknown): string[] => []),
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
@@ -386,7 +386,7 @@ describe('runPipeline — PTE identity', () => {
   test('gives the PTE the Internal Access identity before validate, on a resume too', async () => {
     const { deps, query } = makeDeps({ saved: { generate: outputs.generate, validate: outputs.validate, profileId: 'profile-1' } as PipelineState });
     await runPipeline(testConfig(), context, { resume: true }, deps);
-    expect(deps.enforcePteIdentity).toHaveBeenCalledWith(itemPaths(testConfig(), 42).ptePath);
+    expect(deps.enforcePteIdentity.mock.calls[0]![0]).toBe(itemPaths(testConfig(), 42).ptePath);
     expect(query).toHaveBeenCalledTimes(1); // deploy only
   });
 
