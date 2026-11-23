@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { join, resolve } from 'path';
-import { loadProfiles } from '../../src/products/profile.ts';
+import { loadProfiles, presentProducts, productByKey } from '../../src/products/profile.ts';
 
 const VALID = {
   key: 'dc',
@@ -99,5 +99,25 @@ describe('loadProfiles', () => {
   test('ignores files that are not .json', () => {
     const profiles = loadProfiles('/products', '/repos', {}, fakeDir({ 'a.json': VALID, 'README.md': '# not a profile' }));
     expect(profiles).toHaveLength(1);
+  });
+});
+
+describe('productByKey', () => {
+  const products = loadProfiles('products', '/repos');
+  test('finds a product by its key', () => {
+    expect(productByKey({ products }, 'banking').name).toBe('Continia Banking');
+  });
+  test('throws for an unknown key', () => {
+    expect(() => productByKey({ products }, 'nope')).toThrow('unknown product "nope"');
+  });
+});
+
+describe('presentProducts', () => {
+  test('splits by repo existence', () => {
+    const [banking] = loadProfiles('products', '/repos');
+    const dc = { ...banking!, key: 'dc', repoPath: resolve('/repos/dc') };
+    const split = presentProducts([banking!, dc], (path) => path === dc.repoPath);
+    expect(split.present.map((p) => p.key)).toEqual(['dc']);
+    expect(split.missing.map((p) => p.key)).toEqual(['banking']);
   });
 });

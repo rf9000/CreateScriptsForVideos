@@ -1,4 +1,5 @@
 import { describe, test, expect, afterEach, mock } from 'bun:test';
+import { testProducts } from '../helpers/products.ts';
 import type { AppConfig } from '../../src/types/index.ts';
 import {
   AzureDevOpsError,
@@ -33,7 +34,7 @@ function mockConfig(): AppConfig {
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
-    continiaBankingPath: './continia-banking',
+    products: testProducts(),
     continiaApiToken: '',
     continiaAuthMethod: 'api-token',
     anthropicApiKey: '',

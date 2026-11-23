@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { z } from 'zod';
 
@@ -102,4 +102,23 @@ export function loadProfiles(
   }
 
   return profiles.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+/** The profile with this key. Throws for a key no profile has. */
+export function productByKey(config: { products: ProductProfile[] }, key: string): ProductProfile {
+  const product = config.products.find((p) => p.key === key);
+  if (!product) {
+    const known = config.products.map((p) => p.key).join(', ') || 'none';
+    throw new Error(`unknown product "${key}" (configured: ${known})`);
+  }
+  return product;
+}
+
+/** Which products have their repo clone on this machine, and which do not. */
+export function presentProducts(
+  products: ProductProfile[],
+  exists: (path: string) => boolean = existsSync,
+): { present: ProductProfile[]; missing: ProductProfile[] } {
+  const present = products.filter((p) => exists(p.repoPath));
+  return { present, missing: products.filter((p) => !present.includes(p)) };
 }

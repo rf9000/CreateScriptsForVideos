@@ -1,4 +1,5 @@
 import type { AppConfig } from '../../src/types/index.ts';
+import { testProducts } from './products.ts';
 
 /** A complete AppConfig for tests; override only what the test cares about. */
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -15,7 +16,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
-    continiaBankingPath: '/repos/banking',
+    products: testProducts(),
     continiaApiToken: 'cont-token',
     continiaAuthMethod: 'api-token',
     continiaCliPath: 'continia',

@@ -1,3 +1,5 @@
+import type { ProductProfile } from '../products/profile.ts';
+
 /** Application configuration loaded from environment variables. */
 export interface AppConfig {
   org: string;
@@ -18,8 +20,8 @@ export interface AppConfig {
   videoLocale: string;
   /** Show the browser while recording (debugging). */
   videoHeaded: boolean;
-  /** Path to the read-only continia-banking clone (LSP navigation root). */
-  continiaBankingPath: string;
+  /** Every product profile under PRODUCTS_DIR, with its repo path resolved. */
+  products: ProductProfile[];
   /** API token for continia.exe (passed as the global --token option). */
   continiaApiToken: string;
   /** How continia authenticates: the API token, or the cached Azure AD session (`continia auth login`). */

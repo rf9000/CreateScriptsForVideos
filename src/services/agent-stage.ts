@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AppConfig, StageName, StageUsage } from '../types/index.ts';
+import { productByKey } from '../products/profile.ts';
 
 /**
  * Runs one LLM stage of the pipeline as its own Agent SDK session: its own
@@ -77,7 +78,7 @@ export function buildStageOptions(
     // Project settings load the .claude/skills the stages invoke; they resolve from cwd.
     settingSources: ['project'],
     cwd: process.cwd(),
-    additionalDirectories: [config.continiaBankingPath, config.workspaceOutputDir, config.pteOutputDir],
+    additionalDirectories: [productByKey(config, 'banking').repoPath, config.workspaceOutputDir, config.pteOutputDir],
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
     outputFormat: { type: 'json_schema', schema: outputSchema },

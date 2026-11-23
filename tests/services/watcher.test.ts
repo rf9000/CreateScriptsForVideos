@@ -1,4 +1,5 @@
 import { describe, test, expect, mock } from 'bun:test';
+import { testProducts } from '../helpers/products.ts';
 import type { AppConfig, WorkItemResponse } from '../../src/types/index.ts';
 import { runPollCycle } from '../../src/services/watcher.ts';
 import type { WatcherDeps } from '../../src/services/watcher.ts';
@@ -17,7 +18,7 @@ function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
-    continiaBankingPath: './continia-banking',
+    products: testProducts(),
     continiaApiToken: '',
     continiaAuthMethod: 'api-token',
     anthropicApiKey: '',

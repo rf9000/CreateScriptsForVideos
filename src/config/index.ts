@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { AppConfig, StageConfig, StageName } from "../types/index.ts";
+import { loadProfiles } from "../products/profile.ts";
 
 const optionalNumber = z.coerce.number().positive().optional();
 
@@ -17,7 +18,11 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().default(""),
   VIDEO_LOCALE: z.string().default("en-US"),
   VIDEO_HEADED: z.enum(["true", "false"]).default("false"),
-  CONTINIA_BANKING_PATH: z.string().default("./continia-banking"),
+  // One JSON profile per product; each product's repo is PRODUCT_REPOS_DIR/<repoDir>.
+  PRODUCTS_DIR: z.string().default("./products"),
+  PRODUCT_REPOS_DIR: z.string().default("."),
+  // Optional: where the Banking clone is, when it is not under PRODUCT_REPOS_DIR.
+  CONTINIA_BANKING_PATH: z.string().optional(),
   CONTINIA_API_TOKEN: z.string().default(""),
   // api-token uses CONTINIA_API_TOKEN; azure-ad uses the session from `continia auth login`.
   // Unset: api-token when a token is configured, else azure-ad.
@@ -124,7 +129,11 @@ export function loadConfig(
     openaiApiKey: parsed.OPENAI_API_KEY,
     videoLocale: parsed.VIDEO_LOCALE,
     videoHeaded: parsed.VIDEO_HEADED === "true",
-    continiaBankingPath: parsed.CONTINIA_BANKING_PATH,
+    products: loadProfiles(
+      parsed.PRODUCTS_DIR,
+      parsed.PRODUCT_REPOS_DIR,
+      parsed.CONTINIA_BANKING_PATH ? { banking: parsed.CONTINIA_BANKING_PATH } : {},
+    ),
     continiaApiToken: parsed.CONTINIA_API_TOKEN,
     continiaAuthMethod: parsed.CONTINIA_AUTH_METHOD ?? (parsed.CONTINIA_API_TOKEN ? "api-token" : "azure-ad"),
     continiaCliPath: parsed.CONTINIA_CLI_PATH,

@@ -15,6 +15,7 @@ import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { loadSymbolIndex } from '../video/symbols.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
 import type { AppIdentity } from '../products/profile.ts';
+import { productByKey } from '../products/profile.ts';
 import { enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
 
@@ -216,7 +217,7 @@ function previousRunBlock(paths: ItemPaths): string {
 function pathsBlock(config: AppConfig, paths: ItemPaths): string {
   return [
     '## Paths for this item',
-    `- continia-banking repo (read-only): ${resolve(config.continiaBankingPath)}`,
+    `- continia-banking repo (read-only): ${resolve(productByKey(config, 'banking').repoPath)}`,
     `- Recording script file: ${paths.scriptPath}`,
     `- PTE folder (app.json goes directly here): ${paths.ptePath}`,
     `- continia CLI: \`${config.continiaCliPath} <command>\` (already signed in; no --auth-method or --token)`,
@@ -290,7 +291,7 @@ export async function runPipeline(
   // Resolve the profile before any agent spends money: a version or
   // localization mismatch should fail here, not after generate and validate.
   const enter = (stage: PipelineStage) => options.onStage?.(stage);
-  const bankingApps = deps.discoverApps(config.continiaBankingPath);
+  const bankingApps = deps.discoverApps(productByKey(config, 'banking').repoPath);
   const countryDir = countryAppDir(
     bankingApps,
     { localizationAppPattern: 'banking-{cc}', fallbackLocalization: 'w1' },
@@ -305,7 +306,7 @@ export async function runPipeline(
         const required = requiredBcVersion(bankingApps);
         if (!required) {
           return failed(
-            `no app.json under ${config.continiaBankingPath} declares "application" or "platform"; ` +
+            `no app.json under ${productByKey(config, 'banking').repoPath} declares "application" or "platform"; ` +
               'set CONTINIA_ENV_PROFILE_ID to pin a profile',
           );
         }
@@ -401,7 +402,7 @@ export async function runPipeline(
     if (!state.countryAppInstalled && countryDir) {
       const country = bankingApps.find((app) => app.dir === countryDir);
       if (!country?.id) return failed(`no app id in ${countryDir}/app.json`);
-      await cli.installDependencies(state.envId, countryDir, resolve(config.continiaBankingPath));
+      await cli.installDependencies(state.envId, countryDir, resolve(productByKey(config, 'banking').repoPath));
       const install = await cli.installAppById(state.envId, country.id);
       if (!install.installed) {
         return failed(`country app "${country.name}" install failed (${install.reasonCode ?? 'no reason code'})`);

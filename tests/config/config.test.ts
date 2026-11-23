@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { loadConfig } from "../../src/config/index.ts";
 
 const validEnv: Record<string, string> = {
@@ -114,9 +114,20 @@ describe("loadConfig", () => {
       expect(config.createScriptTag).toBe("record-me");
     });
 
-    it("reads CONTINIA_BANKING_PATH", () => {
-      const config = loadConfig({ ...validEnv, CONTINIA_BANKING_PATH: "/repos/banking" });
-      expect(config.continiaBankingPath).toBe("/repos/banking");
+    it("has the Banking product at ./continia-banking by default", () => {
+      const config = loadConfig(validEnv);
+      expect(config.products.map((p) => p.key)).toEqual(["banking"]);
+      expect(config.products[0]!.repoPath).toBe(resolve("continia-banking"));
+    });
+
+    it("PRODUCT_REPOS_DIR moves every repo", () => {
+      const config = loadConfig({ ...validEnv, PRODUCT_REPOS_DIR: "/repos" });
+      expect(config.products[0]!.repoPath).toBe(resolve("/repos/continia-banking"));
+    });
+
+    it("CONTINIA_BANKING_PATH overrides the Banking repo only", () => {
+      const config = loadConfig({ ...validEnv, PRODUCT_REPOS_DIR: "/repos", CONTINIA_BANKING_PATH: "/elsewhere/banking" });
+      expect(config.products[0]!.repoPath).toBe(resolve("/elsewhere/banking"));
     });
 
     it("defaults workspaceOutputDir to ./output and overrides it", () => {
