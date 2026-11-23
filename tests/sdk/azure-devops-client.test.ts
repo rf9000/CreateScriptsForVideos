@@ -7,6 +7,7 @@ import {
   adoFetchWithRetry,
   queryWorkItems,
   queryTaggedWorkItems,
+  areaPathClause,
   itemMode,
   getWorkItem,
   getWorkItemsBatch,
@@ -331,7 +332,55 @@ describe('getWorkItemsBatch', () => {
   });
 });
 
+describe('areaPathClause', () => {
+  test('joins the area paths with OR, in parentheses', () => {
+    expect(areaPathClause(['A\\B', 'C'])).toBe("([System.AreaPath] UNDER 'A\\B' OR [System.AreaPath] UNDER 'C')");
+  });
+  test('doubles a single quote', () => {
+    expect(areaPathClause(["O'Brien\\X"])).toContain("'O''Brien\\X'");
+  });
+  test('no area paths: empty', () => {
+    expect(areaPathClause([])).toBe('');
+  });
+});
+
 describe('queryTaggedWorkItems', () => {
+  const wiqlOf = () => (JSON.parse((mockFn.mock.calls[0]![1] as RequestInit).body as string) as { query: string }).query;
+
+  test("searches under every product's area path", async () => {
+    setSequentialMockFetch({ body: { workItems: [] } });
+    const [banking] = testProducts();
+    const products = [banking!, { ...banking!, key: 'dc', areaPaths: ['Continia Software\\Document Capture', "It's\\DC"] }];
+    await queryTaggedWorkItems({ ...mockConfig(), products });
+    expect(wiqlOf()).toContain(
+      " AND ([System.AreaPath] UNDER 'Continia Software\\Continia Banking'" +
+        " OR [System.AreaPath] UNDER 'Continia Software\\Document Capture'" +
+        " OR [System.AreaPath] UNDER 'It''s\\DC')",
+    );
+  });
+
+  test('keeps the configured area path as an extra filter next to the product paths', async () => {
+    setSequentialMockFetch({ body: { workItems: [] } });
+    await queryTaggedWorkItems({ ...mockConfig(), areaPath: 'Continia Software\\Continia Banking\\Team A' });
+    expect(wiqlOf()).toContain(" AND [System.AreaPath] UNDER 'Continia Software\\Continia Banking\\Team A'");
+    expect(wiqlOf()).toContain(" AND ([System.AreaPath] UNDER 'Continia Software\\Continia Banking')");
+  });
+
+  test('no products: no product area clause', async () => {
+    setSequentialMockFetch({ body: { workItems: [] } });
+    await queryTaggedWorkItems({ ...mockConfig(), products: [] });
+    expect(wiqlOf()).not.toContain('System.AreaPath');
+  });
+
+  test('fetches the area path of each item', async () => {
+    setSequentialMockFetch(
+      { body: { workItems: [{ id: 7, url: 'u7' }] } },
+      { body: { value: [{ id: 7, rev: 1, url: 'u7', fields: { 'System.Tags': 'create script' } }] } },
+    );
+    await queryTaggedWorkItems(mockConfig());
+    expect(String(mockFn.mock.calls[1]![0])).toContain('System.AreaPath');
+  });
+
   test('returns full items for exact tag matches using exactly two requests', async () => {
     setSequentialMockFetch(
       { body: { workItems: [{ id: 1, url: 'u1' }, { id: 2, url: 'u2' }] } },
@@ -457,7 +506,7 @@ describe('queryTaggedWorkItems', () => {
     expect(String(mockFn.mock.calls[0]![0])).toContain('fileName=demo.mp4');
   });
 
-  test('omits the AreaPath clause when areaPath is empty', async () => {
+  test('adds no extra AreaPath clause when areaPath is empty: only the product paths', async () => {
     setSequentialMockFetch(
       { body: { workItems: [{ id: 7, url: 'u7' }] } },
       { body: { value: [{ id: 7, rev: 1, url: 'u7', fields: { 'System.Tags': 'create script' } }] } },
@@ -468,7 +517,7 @@ describe('queryTaggedWorkItems', () => {
     const body = JSON.parse(
       (mockFn.mock.calls[0]![1] as RequestInit).body as string,
     ) as { query: string };
-    expect(body.query).not.toContain('System.AreaPath');
+    expect(body.query.split('[System.AreaPath]').length - 1).toBe(mockConfig().products.flatMap((p) => p.areaPaths).length);
   });
 
   test('chunks batch fetches at 200 ids', async () => {

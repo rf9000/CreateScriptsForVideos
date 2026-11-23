@@ -133,6 +133,8 @@ const DISCOVERY_FIELDS = [
   'System.Title',
   'System.Description',
   'System.WorkItemType',
+  // Which product the item belongs to (see products/select.ts).
+  'System.AreaPath',
 ].join(',');
 
 /**
@@ -149,6 +151,12 @@ const DISCOVERY_FIELDS = [
 /** Quote a value for a WIQL string literal (single quotes are doubled). */
 export function wiqlString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
+}
+
+/** WIQL condition "under any of these area paths", or '' when there are none. */
+export function areaPathClause(areaPaths: string[]): string {
+  if (areaPaths.length === 0) return '';
+  return `(${areaPaths.map((path) => `[System.AreaPath] UNDER ${wiqlString(path)}`).join(' OR ')})`;
 }
 
 /** Which tag an item carries. Video wins when both are present (it includes the script). */
@@ -168,9 +176,13 @@ export async function queryTaggedWorkItems(
     `SELECT [System.Id] FROM workitems ` +
     `WHERE ([System.Tags] CONTAINS ${wiqlString(config.createScriptTag)}` +
     ` OR [System.Tags] CONTAINS ${wiqlString(config.createVideoTag)})`;
-  // Area path is how work items are classified under a product (e.g.
-  // "Continia Software\Continia Banking") — UNDER matches the node and all
-  // descendants. This is the real scope signal; Git artifact links are absent.
+  // Area path is how work items are classified under a product: only items
+  // under some product profile's area path can be processed. UNDER matches the
+  // node and all descendants. Git artifact links are absent, so this is the
+  // real scope signal.
+  const productClause = areaPathClause(config.products.flatMap((p) => p.areaPaths));
+  if (productClause) wiql += ` AND ${productClause}`;
+  // Optional extra narrowing, e.g. to one team's node inside a product.
   if (config.areaPath) {
     wiql += ` AND [System.AreaPath] UNDER ${wiqlString(config.areaPath)}`;
   }
