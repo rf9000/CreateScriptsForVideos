@@ -1,0 +1,105 @@
+import { readdirSync, readFileSync } from 'fs';
+import { join, resolve } from 'path';
+import { z } from 'zod';
+
+/**
+ * A product profile holds what differs between Continia products: where the
+ * repo is, which work items belong to it, how its apps are laid out, and how a
+ * demo-data PTE gets internal access and activates it. One JSON file per
+ * product under `products/`.
+ */
+
+const guid = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, 'must be a lowercase GUID');
+const text = z.string().trim().min(1);
+
+const identitySchema = z.strictObject({ id: guid, name: text, publisher: text });
+
+const activationSchema = z.strictObject({
+  /** AL variable declaration without the trailing semicolon. */
+  variable: text,
+  /** AL boolean expression: true when the product is already active in the company. */
+  isActive: text,
+  /** AL expression that yields the product code. */
+  productCode: text,
+});
+
+const profileSchema = z.strictObject({
+  key: z.string().regex(/^[a-z0-9-]+$/, 'must be lowercase letters, digits or dashes'),
+  name: text,
+  shortName: text,
+  productCode: text,
+  areaPaths: z.array(text).min(1),
+  repoDir: text,
+  mainAppDir: text,
+  mainAppId: guid,
+  localizationAppPattern: z.string().regex(/\{cc\}/i, 'must contain {cc} or {CC}'),
+  fallbackLocalization: text.optional(),
+  dataAppIdentity: identitySchema.optional(),
+  demoAppSubPaths: z.array(text).default([]),
+  requires: z.array(z.array(text).min(1)).default([]),
+  activation: activationSchema.optional(),
+});
+
+export type AppIdentity = z.infer<typeof identitySchema>;
+export type ActivationFragments = z.infer<typeof activationSchema>;
+export type ProductProfile = z.infer<typeof profileSchema> & {
+  /** Absolute path of the clone; set by the loader, not in the JSON. */
+  repoPath: string;
+};
+
+export interface ProfileIo {
+  list: (dir: string) => string[];
+  read: (path: string) => string;
+}
+
+const fsIo: ProfileIo = {
+  list: (dir) => readdirSync(dir),
+  read: (path) => readFileSync(path, 'utf-8'),
+};
+
+/**
+ * Load every `*.json` profile in `productsDir`, sorted by key. A profile's repo
+ * is `reposDir/<repoDir>` unless `repoOverrides` names a path for its key.
+ * Throws, naming the file, on anything that is not a valid profile.
+ */
+export function loadProfiles(
+  productsDir: string,
+  reposDir: string,
+  repoOverrides: Record<string, string> = {},
+  io: ProfileIo = fsIo,
+): ProductProfile[] {
+  const profiles: ProductProfile[] = [];
+  const fileOfKey = new Map<string, string>();
+  const ownerOfArea = new Map<string, string>();
+
+  for (const file of io.list(productsDir).filter((f) => f.toLowerCase().endsWith('.json')).sort()) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(io.read(join(productsDir, file)).replace(/^﻿/, ''));
+    } catch (err) {
+      throw new Error(`product profile ${file}: not valid JSON (${err instanceof Error ? err.message : String(err)})`);
+    }
+    const result = profileSchema.safeParse(raw);
+    if (!result.success) {
+      const issues = result.error.issues.map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`).join('\n');
+      throw new Error(`product profile ${file} is invalid:\n${issues}`);
+    }
+    const profile = result.data;
+
+    const earlier = fileOfKey.get(profile.key);
+    if (earlier) throw new Error(`duplicate product key "${profile.key}" in ${earlier} and ${file}`);
+    fileOfKey.set(profile.key, file);
+
+    for (const areaPath of profile.areaPaths) {
+      const normalized = areaPath.toLowerCase();
+      const owner = ownerOfArea.get(normalized);
+      if (owner) throw new Error(`area path "${areaPath}" is claimed by both "${owner}" and "${profile.key}"`);
+      ownerOfArea.set(normalized, profile.key);
+    }
+
+    const override = repoOverrides[profile.key];
+    profiles.push({ ...profile, repoPath: override ? resolve(override) : resolve(reposDir, profile.repoDir) });
+  }
+
+  return profiles.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}

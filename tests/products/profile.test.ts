@@ -1,0 +1,103 @@
+import { describe, test, expect } from 'bun:test';
+import { join, resolve } from 'path';
+import { loadProfiles } from '../../src/products/profile.ts';
+
+const VALID = {
+  key: 'dc',
+  name: 'Continia Document Capture',
+  shortName: 'Document Capture',
+  productCode: 'CDC',
+  areaPaths: ['Continia Software\\Document Capture'],
+  repoDir: 'Document Capture - Extensions',
+  mainAppDir: 'Cloud',
+  mainAppId: '6da8dd2f-e698-461f-9147-8e404244dd85',
+  localizationAppPattern: '{CC}',
+};
+
+/** A products folder held in memory: file name -> content (objects are serialized). */
+function fakeDir(files: Record<string, unknown>) {
+  return {
+    list: () => Object.keys(files),
+    read: (path: string) => {
+      const name = Object.keys(files).find((f) => path === join('/products', f));
+      if (!name) throw new Error(`ENOENT ${path}`);
+      const value = files[name];
+      return typeof value === 'string' ? value : JSON.stringify(value);
+    },
+  };
+}
+
+describe('loadProfiles', () => {
+  test('loads the real Banking profile', () => {
+    const profiles = loadProfiles('products', '/repos');
+    expect(profiles).toHaveLength(1);
+    const banking = profiles[0]!;
+    expect(banking.key).toBe('banking');
+    expect(banking.repoPath).toBe(resolve('/repos', 'continia-banking'));
+    expect(banking.requires).toEqual([]);
+    expect(banking.dataAppIdentity?.id).toBe('6e549e35-d1b2-4878-a37a-a736c22f35bf');
+  });
+
+  test('applies a repo override', () => {
+    const profiles = loadProfiles('products', '/repos', { banking: '/elsewhere/cb' });
+    expect(profiles[0]!.repoPath).toBe(resolve('/elsewhere/cb'));
+  });
+
+  test('defaults demoAppSubPaths and requires to empty, and sorts by key', () => {
+    const profiles = loadProfiles('/products', '/repos', {}, fakeDir({
+      'b.json': { ...VALID, key: 'em', areaPaths: ['X\\EM'] },
+      'a.json': VALID,
+    }));
+    expect(profiles.map((p) => p.key)).toEqual(['dc', 'em']);
+    expect(profiles[0]!.demoAppSubPaths).toEqual([]);
+    expect(profiles[0]!.requires).toEqual([]);
+    expect(profiles[0]!.repoPath).toBe(resolve('/repos', 'Document Capture - Extensions'));
+  });
+
+  test('strips a UTF-8 BOM', () => {
+    const profiles = loadProfiles('/products', '/repos', {}, fakeDir({ 'a.json': `﻿${JSON.stringify(VALID)}` }));
+    expect(profiles[0]!.key).toBe('dc');
+  });
+
+  test('rejects malformed JSON, naming the file', () => {
+    expect(() => loadProfiles('/products', '/repos', {}, fakeDir({ 'bad.json': '{ nope' }))).toThrow(/bad\.json/);
+  });
+
+  test('rejects a profile missing productCode, naming the file and field', () => {
+    const { productCode: _omit, ...rest } = VALID;
+    expect(() => loadProfiles('/products', '/repos', {}, fakeDir({ 'x.json': rest }))).toThrow(/x\.json[\s\S]*productCode/);
+  });
+
+  test('rejects an unknown field', () => {
+    expect(() => loadProfiles('/products', '/repos', {}, fakeDir({ 'x.json': { ...VALID, repoPath: '/x' } }))).toThrow(/x\.json/);
+  });
+
+  test('rejects a duplicate key', () => {
+    expect(() =>
+      loadProfiles('/products', '/repos', {}, fakeDir({
+        'a.json': VALID,
+        'b.json': { ...VALID, areaPaths: ['Other'] },
+      })),
+    ).toThrow(/duplicate product key "dc"/);
+  });
+
+  test('rejects the same area path in two profiles, compared case-insensitively', () => {
+    expect(() =>
+      loadProfiles('/products', '/repos', {}, fakeDir({
+        'a.json': VALID,
+        'b.json': { ...VALID, key: 'em', areaPaths: ['continia software\\DOCUMENT CAPTURE'] },
+      })),
+    ).toThrow(/area path .* is claimed by both/);
+  });
+
+  test('rejects a localizationAppPattern without {cc}', () => {
+    expect(() =>
+      loadProfiles('/products', '/repos', {}, fakeDir({ 'a.json': { ...VALID, localizationAppPattern: 'DE' } })),
+    ).toThrow(/a\.json[\s\S]*localizationAppPattern/);
+  });
+
+  test('ignores files that are not .json', () => {
+    const profiles = loadProfiles('/products', '/repos', {}, fakeDir({ 'a.json': VALID, 'README.md': '# not a profile' }));
+    expect(profiles).toHaveLength(1);
+  });
+});
