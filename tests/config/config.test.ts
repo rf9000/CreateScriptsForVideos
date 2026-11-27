@@ -235,4 +235,11 @@ describe("loadConfig", () => {
       expect(loadConfig({ ...validEnv, WATCH_CONCURRENCY: "3" }).watchConcurrency).toBe(3);
     });
   });
+
+  it("CONTROL_PORT: unset or blank means no control API, a number is the port", () => {
+    expect(loadConfig(validEnv).controlPort).toBeUndefined();
+    expect(loadConfig({ ...validEnv, CONTROL_PORT: "  " }).controlPort).toBeUndefined();
+    expect(loadConfig({ ...validEnv, CONTROL_PORT: "8080" }).controlPort).toBe(8080);
+    expect(() => loadConfig({ ...validEnv, CONTROL_PORT: "70000" })).toThrow("Invalid configuration");
+  });
 });

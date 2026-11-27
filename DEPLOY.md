@@ -60,7 +60,10 @@ This mirrors the investigate tool's deployment. The differences, all because thi
    `CONTINIA_AUTH_METHOD=azure-ad`, leave `CONTINIA_API_TOKEN` empty, start the container, and
    sign in once with `docker compose exec -u claude create-scripts-for-videos continia auth login`
    (device code). The session is saved on the `create-scripts-state` volume, survives rebuilds,
-   and refreshes itself; `continia auth status` shows whether it is still valid. This file lives at the
+   and refreshes itself; `continia auth status` shows whether it is still valid. When the session
+   is gone, tagged items wait (they keep their tag) and the monitor dashboard shows a "Sign in"
+   button on the card, once the monitor's compose override gives this service `CONTROL_PORT=8080`
+   and the `agent-control` network and the monitor has `VIDEOSCRIPTS_URL`. This file lives at the
    team root next to `docker-compose.yml` (where `env_file:` resolves it), NOT inside the repo.
    The agent authenticates with the API key (API billing) — unlike the investigate tool, no
    host `~/.claude` OAuth mount is used, so there is nothing to re-authenticate.

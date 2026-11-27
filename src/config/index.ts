@@ -23,6 +23,11 @@ const envSchema = z.object({
   // Unset: api-token when a token is configured, else azure-ad.
   CONTINIA_AUTH_METHOD: z.enum(["api-token", "azure-ad"]).optional(),
   CONTINIA_CLI_PATH: z.string().default("continia"),
+  // Port of the internal control API (the dashboard's DemoPortal sign-in). Unset or blank: no server.
+  CONTROL_PORT: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(1).max(65535).optional(),
+  ),
   CONTINIA_ENV_PROFILE_ID: z.string().default(""),
   CONTINIA_ENV_LOCALIZATION: z.string().default("base"),
   ENV_READY_TIMEOUT_MINUTES: z.coerce.number().positive().default(15),
@@ -128,6 +133,7 @@ export function loadConfig(
     continiaApiToken: parsed.CONTINIA_API_TOKEN,
     continiaAuthMethod: parsed.CONTINIA_AUTH_METHOD ?? (parsed.CONTINIA_API_TOKEN ? "api-token" : "azure-ad"),
     continiaCliPath: parsed.CONTINIA_CLI_PATH,
+    ...(parsed.CONTROL_PORT !== undefined ? { controlPort: parsed.CONTROL_PORT } : {}),
     envProfileId: parsed.CONTINIA_ENV_PROFILE_ID,
     envLocalization: parsed.CONTINIA_ENV_LOCALIZATION,
     envReadyTimeoutMinutes: parsed.ENV_READY_TIMEOUT_MINUTES,

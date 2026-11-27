@@ -26,6 +26,8 @@ export interface AppConfig {
   continiaAuthMethod: 'api-token' | 'azure-ad';
   /** Path or command name of the continia CLI (`continia` on PATH in Docker). */
   continiaCliPath: string;
+  /** Port of the internal control API (dashboard sign-in); absent = no server. */
+  controlPort?: number;
   /** Pins the DemoPortal profile. Empty = derive it from continia-banking's app.json versions. */
   envProfileId: string;
   /** Localization of the derived profile and the banking country app (base, dk, nl, ...). */
