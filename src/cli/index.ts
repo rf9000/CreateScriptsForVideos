@@ -45,6 +45,7 @@ Environment variables:
   CONTINIA_BANKING_PATH     Read-only continia-banking clone (LSP root)
   CONTINIA_API_TOKEN        DemoPortal API token for the continia CLI
   CONTINIA_CLI_PATH         continia CLI path or command (default: continia)
+  CONTROL_PORT              (watch) Port of the internal control API for the dashboard's DemoPortal sign-in (default: none)
   CONTINIA_ENV_PROFILE_ID   Pin the DemoPortal profile (default: derived from continia-banking's app.json BC version)
   CONTINIA_ENV_LOCALIZATION Localization of the derived profile and banking country app (default: base)
   ENV_READY_TIMEOUT_MINUTES Max wait for a new environment to reach Running (default: 15)

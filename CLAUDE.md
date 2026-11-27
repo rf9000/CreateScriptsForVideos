@@ -31,6 +31,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 
 - `src/config/` — Zod env validation
 - `src/sdk/` — Azure DevOps REST client (WIQL queries, work item CRUD)
+- `src/server/` — internal control API for the monitor dashboard (DemoPortal sign-in)
 - `src/services/` — processor, watcher, pipeline, agent stages, continia CLI wrapper, pruner
 - `src/types/` — shared interfaces
 - `src/cli/` — entrypoint (`watch`, `run-once`, `test-item [--resume]`)
