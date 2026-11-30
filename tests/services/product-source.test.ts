@@ -29,17 +29,19 @@ function fakeIo(initial: { files?: Record<string, string>; dirs?: string[]; list
   const dirs = new Set((initial.dirs ?? []).map((d) => resolve(d)));
   const removed: string[] = [];
   const copied: Array<[string, string]> = [];
+  const renamed: Array<[string, string]> = [];
   const io: SourceIo = {
     exists: async (p) => files.has(resolve(p)) || dirs.has(resolve(p)),
     mkdir: async (p) => { dirs.add(resolve(p)); },
     removeDir: async (p) => { removed.push(resolve(p)); dirs.delete(resolve(p)); },
+    rename: async (from, to) => { renamed.push([resolve(from), resolve(to)]); dirs.delete(resolve(from)); dirs.add(resolve(to)); },
     listDir: async (p) => [...dirs].filter((d) => resolve(d, '..') === resolve(p)).map((d) => d.split(/[\\/]/).pop()!),
     listFiles: async (p) => initial.listing?.[p] ?? [],
     copyFile: async (from, to) => { copied.push([from, to]); files.set(resolve(to), ''); },
     readText: async (p) => files.get(resolve(p)),
     writeText: async (p, t) => { files.set(resolve(p), t); },
   };
-  return { io, files, dirs, removed, copied };
+  return { io, files, dirs, removed, copied, renamed };
 }
 
 const base64 = Buffer.from(`:${config.pat}`).toString('base64');
@@ -52,21 +54,88 @@ describe('product source', () => {
     expect(workPath(config, 7)).toBe(resolve('state', 'work', '7', 'repo'));
   });
 
-  test('first checkout clones with the encoded URL, a second one does not', async () => {
+  test('first checkout builds an empty mirror beside the final path and renames it; a second one does not', async () => {
     const fs = fakeIo();
     const { run, calls } = fakeRun((cmd) => {
-      if (cmd[1] === 'clone') fs.dirs.add(mirror);
+      if (cmd[1] === 'init') fs.dirs.add(resolve(`${mirror}.tmp`));
       return {};
     });
     const src = createProductSource(config, run, fs.io, () => fixedNow);
     await src.checkout(product, 1, source);
-    const clones = calls.filter((c) => c.cmd[1] === 'clone');
-    expect(clones).toHaveLength(1);
-    expect(clones[0]!.cmd).toEqual([
-      'git', 'clone', '--bare', '--no-tags', 'https://dev.azure.com/my-org/my-project/_git/Continia%20Banking', mirror,
+    const setup = calls.filter((c) => ['init', 'config', 'clone'].includes(c.cmd[1]!));
+    expect(setup.map((c) => c.cmd)).toEqual([
+      ['git', 'init', '--bare', `${mirror}.tmp`],
+      ['git', 'config', 'remote.origin.url', 'https://dev.azure.com/my-org/my-project/_git/Continia%20Banking'],
     ]);
+    expect(setup[1]!.cwd).toBe(`${mirror}.tmp`);
+    expect(fs.renamed).toEqual([[resolve(`${mirror}.tmp`), resolve(mirror)]]);
     await src.checkout(product, 2, source);
-    expect(calls.filter((c) => c.cmd[1] === 'clone')).toHaveLength(1);
+    expect(calls.filter((c) => c.cmd[1] === 'init')).toHaveLength(1);
+  });
+
+  test('a leftover .tmp is removed first; an interrupted creation is retried by the next checkout', async () => {
+    const tmp = resolve(`${mirror}.tmp`);
+    const fs = fakeIo({ dirs: [tmp] });
+    let failInit = true;
+    const { run, calls } = fakeRun((cmd) => {
+      if (cmd[1] === 'init' && failInit) return { exitCode: 1, stderr: 'killed' };
+      return {};
+    });
+    const src = createProductSource(config, run, fs.io, () => fixedNow);
+    await expect(src.checkout(product, 1, source)).rejects.toThrow('git init failed: killed');
+    expect(fs.removed).toEqual([tmp]);
+    expect(fs.renamed).toEqual([]);
+    failInit = false;
+    await src.checkout(product, 1, source);
+    expect(fs.renamed).toEqual([[tmp, resolve(mirror)]]);
+    expect(calls.filter((c) => c.cmd[1] === 'init')).toHaveLength(2);
+  });
+
+  test('a timed-out ancestor check is a timeout, not a force-push', async () => {
+    const { run } = fakeRun((cmd) => (cmd[2] === '--is-ancestor' ? { exitCode: -1, timedOut: true } : {}));
+    const { io } = fakeIo({ dirs: [mirror] });
+    await expect(createProductSource(config, run, io).checkout(product, 1, source)).rejects.toThrow('timed out');
+  });
+
+  test('the error prefix names the git subcommand, not -c', async () => {
+    const { run } = fakeRun((cmd) => (cmd.includes('diff') ? { exitCode: 1, stderr: 'bad revision' } : { stdout: 'b' }));
+    const { io } = fakeIo({ dirs: [mirror] });
+    await expect(createProductSource(config, run, io).changedFiles(product, 1, source)).rejects.toThrow(
+      'git diff failed: bad revision',
+    );
+  });
+
+  test('two instances on one mirror never overlap git calls', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const { run } = fakeRun(async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 2));
+      active--;
+      return {};
+    });
+    const { io } = fakeIo({ dirs: [mirror] });
+    const a = createProductSource(config, run, io);
+    const b = createProductSource(config, run, io);
+    await Promise.all([a.checkout(product, 1, source), b.checkout(product, 2, source), a.release(product, 3)]);
+    expect(maxActive).toBe(1);
+  });
+
+  test('sweep deletes refs of items that are not running', async () => {
+    const { run, calls } = fakeRun((cmd) =>
+      cmd[1] === 'for-each-ref'
+        ? { stdout: 'refs/demo/77/head\nrefs/demo/77/base\nrefs/demo/88/head\nrefs/demo/88/base\n' }
+        : {},
+    );
+    const fs = fakeIo({ dirs: [mirror], files: { [resolve(mirror, 'last-gc')]: daysAgo(1) } });
+    await createProductSource(config, run, fs.io, () => fixedNow).sweep([product], [88]);
+    expect(calls.map((c) => c.cmd.slice(1))).toEqual([
+      ['worktree', 'prune'],
+      ['for-each-ref', '--format=%(refname)', 'refs/demo'],
+      ['update-ref', '-d', 'refs/demo/77/head'],
+      ['update-ref', '-d', 'refs/demo/77/base'],
+    ]);
   });
 
   test('fetch and worktree add argv; the branch is one argv element', async () => {
@@ -193,7 +262,10 @@ describe('product source', () => {
       files: { [resolve(mirror, 'last-gc')]: daysAgo(1) },
     });
     await createProductSource(config, run, fs.io, () => fixedNow).sweep([product], [88]);
-    expect(calls.map((c) => c.cmd.slice(1))).toEqual([['worktree', 'prune']]);
+    expect(calls.map((c) => c.cmd.slice(1))).toEqual([
+      ['worktree', 'prune'],
+      ['for-each-ref', '--format=%(refname)', 'refs/demo'],
+    ]);
     expect(fs.removed).toEqual([resolve('state', 'work', '77')]);
   });
 

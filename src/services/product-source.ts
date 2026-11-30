@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { ProductProfile } from '../products/profile.ts';
 import type { AppConfig } from '../types/index.ts';
@@ -24,6 +24,7 @@ export interface SourceIo {
   exists(path: string): Promise<boolean>;
   mkdir(path: string): Promise<void>;
   removeDir(path: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
   /** Names of the entries directly inside `path`. */
   listDir(path: string): Promise<string[]>;
   /** Paths of all files under `path`, relative to it, with `/` separators. */
@@ -54,6 +55,7 @@ export const nodeSourceIo: SourceIo = {
     await mkdir(path, { recursive: true });
   },
   removeDir: (path) => rm(path, { recursive: true, force: true }),
+  rename: (from, to) => rename(from, to),
   listDir: async (path) => readdir(path),
   listFiles: async (path) => {
     const entries = await readdir(path, { recursive: true, withFileTypes: true });
@@ -88,6 +90,28 @@ function defaultRemoteUrl(config: AppConfig, product: ProductProfile): string {
 const headRef = (itemId: number) => `refs/demo/${itemId}/head`;
 const baseRef = (itemId: number) => `refs/demo/${itemId}/base`;
 
+/** One git call at a time per mirror, across every ProductSource instance in the process. */
+const chains = new Map<string, Promise<unknown>>();
+
+function serialised<T>(mirror: string, task: () => Promise<T>): Promise<T> {
+  const result = (chains.get(mirror) ?? Promise.resolve()).then(task, task);
+  const tail = result.catch(() => undefined);
+  chains.set(mirror, tail);
+  void tail.then(() => {
+    if (chains.get(mirror) === tail) chains.delete(mirror);
+  });
+  return result;
+}
+
+/** First argument that is not an option, skipping the value after -c. */
+function subcommand(args: string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-c') i++;
+    else if (!args[i]!.startsWith('-')) return args[i]!;
+  }
+  return args[0] ?? '';
+}
+
 export function createProductSource(
   config: AppConfig,
   run: RunProcess = runProcess,
@@ -103,15 +127,6 @@ export function createProductSource(
     GIT_CONFIG_KEY_0: 'http.extraheader',
     GIT_CONFIG_VALUE_0: authValue,
   };
-  const chains = new Map<string, Promise<unknown>>();
-
-  /** One git call at a time per mirror. */
-  function serialised<T>(mirror: string, task: () => Promise<T>): Promise<T> {
-    const result = (chains.get(mirror) ?? Promise.resolve()).then(task, task);
-    chains.set(mirror, result.catch(() => undefined));
-    return result;
-  }
-
   function scrub(text: string): string {
     let out = text.replace(/Authorization:[^\r\n]*/gi, 'Authorization: [removed]');
     if (config.pat) out = out.split(config.pat).join('[removed]');
@@ -126,10 +141,10 @@ export function createProductSource(
 
   async function git(args: string[], cwd: string): Promise<string> {
     const result = await gitRaw(args, cwd);
-    if (result.timedOut) throw new Error(`git ${args[0]} timed out after 10 minutes`);
+    if (result.timedOut) throw new Error(`git ${subcommand(args)} timed out after 10 minutes`);
     if (result.exitCode !== 0) {
       const lines = scrub(result.stderr).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      throw new Error(`git ${args[0]} failed: ${lines[lines.length - 1] ?? `exit code ${result.exitCode}`}`);
+      throw new Error(`git ${subcommand(args)} failed: ${lines[lines.length - 1] ?? `exit code ${result.exitCode}`}`);
     }
     return result.stdout;
   }
@@ -137,9 +152,16 @@ export function createProductSource(
   async function ensureMirror(product: ProductProfile): Promise<string> {
     const mirror = mirrorPath(config, product);
     if (!(await io.exists(mirror))) {
+      // Built beside the final path and renamed, so an interrupted run leaves no half mirror.
+      // No clone: the mirror holds only the refs checkout fetches into refs/demo.
       const parent = dirname(mirror);
+      const tmp = `${mirror}.tmp`;
       await io.mkdir(parent);
-      await git(['clone', '--bare', '--no-tags', remoteUrl(config, product), mirror], parent);
+      if (await io.exists(tmp)) await io.removeDir(tmp);
+      await git(['init', '--bare', tmp], parent);
+      // config, not 'remote add': that would add a default fetch refspec filling refs/remotes.
+      await git(['config', 'remote.origin.url', remoteUrl(config, product)], tmp);
+      await io.rename(tmp, mirror);
     }
     return mirror;
   }
@@ -177,6 +199,7 @@ export function createProductSource(
           mirror,
         );
         const ancestor = await gitRaw(['merge-base', '--is-ancestor', source.headCommit, headRef(itemId)], mirror);
+        if (ancestor.timedOut) throw new Error('git merge-base timed out after 10 minutes');
         if (ancestor.exitCode !== 0) {
           throw new Error(
             `PR ${source.prId} head ${source.headCommit.slice(0, 8)} is no longer on ${source.sourceBranch}; re-add the tag to use the new commit`,
@@ -239,6 +262,12 @@ export function createProductSource(
           if (!(await io.exists(mirror))) continue;
           await serialised(mirror, async () => {
             await git(['worktree', 'prune'], mirror);
+            const running = new Set(runningItemIds.map(String));
+            const refs = await git(['for-each-ref', '--format=%(refname)', 'refs/demo'], mirror);
+            for (const ref of refs.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+              if (running.has(ref.split('/')[2] ?? '')) continue;
+              await git(['update-ref', '-d', ref], mirror);
+            }
             const marker = join(mirror, 'last-gc');
             const last = Date.parse((await io.readText(marker)) ?? '');
             if (Number.isNaN(last) || now().getTime() - last > GC_INTERVAL_MS) {

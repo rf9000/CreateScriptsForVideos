@@ -36,9 +36,6 @@ describe('product source with real git', () => {
     await git(upstream, 'commit', '-m', 'init');
     const config = testConfig({ stateDir: join(root, 'state') });
     const product = { ...testProducts().find((p) => p.adoRepository)!, worktreeOverlay: undefined };
-    // The mirror exists before the PR branch does, so any local branch for it would be ours.
-    mkdirSync(join(root, 'state', 'repos'), { recursive: true });
-    await git(root, 'clone', '--bare', upstream, mirrorPath(config, product));
     await git(upstream, 'checkout', '-b', 'feature/new');
     mkdirSync(join(upstream, 'base-application'));
     writeFileSync(join(upstream, 'base-application', 'New.al'), 'codeunit 1 X {}');
@@ -52,7 +49,7 @@ describe('product source with real git', () => {
 
     const worktree = await src.checkout(product, 42, pr);
     expect(existsSync(join(worktree, 'base-application', 'New.al'))).toBe(true);
-    expect(await git(mirrorPath(config, product), 'branch', '--list')).not.toContain('feature/new');
+    expect(await git(mirrorPath(config, product), 'branch', '--list')).toBe('');
 
     expect(await src.changedFiles(product, 42, pr)).toEqual(['base-application/New.al']);
 
@@ -63,6 +60,6 @@ describe('product source with real git', () => {
 
     await src.release(product, 42);
     expect(existsSync(join(root, 'state', 'work', '42'))).toBe(false);
-    expect(await git(mirrorPath(config, product), 'for-each-ref', 'refs/demo')).toBe('');
+    expect(await git(mirrorPath(config, product), 'for-each-ref')).toBe('');
   }, 60_000);
 });
