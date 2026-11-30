@@ -1,4 +1,5 @@
 import type { ProductProfile } from '../products/profile.ts';
+import type { PrSource } from '../services/source-ref.ts';
 
 /** Application configuration loaded from environment variables. */
 export interface AppConfig {
@@ -198,6 +199,8 @@ export interface ScriptResult {
   stages?: StageUsage[];
   /** Video outcome, set only for video items. */
   video?: { ok: boolean; path?: string; error?: string };
+  /** The pull request the demo was built from. Absent = main. */
+  source?: PrSource;
 }
 
 /** What a tagged item asks for. `video` is a superset of `script`. */

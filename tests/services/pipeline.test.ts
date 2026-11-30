@@ -1,9 +1,13 @@
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { describe, test, expect, mock } from 'bun:test';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { runPipeline, buildBrief, itemPaths, ACTIVATION_APP_ID } from '../../src/services/pipeline.ts';
 import type { PipelineDeps, PipelineState, WorkItemContext } from '../../src/services/pipeline.ts';
 import type { ContiniaCli } from '../../src/services/continia-cli.ts';
+import type { ProductSource } from '../../src/services/product-source.ts';
+import type { PrSource } from '../../src/services/source-ref.ts';
+import type { BranchPublishArgs, BranchPublishDeps, BranchPublishResult } from '../../src/services/branch-publish.ts';
+import type { AppConfig } from '../../src/types/index.ts';
 import type { QueryFn } from '../../src/services/agent-stage.ts';
 import { testConfig } from '../helpers/config.ts';
 import { testProducts } from '../helpers/products.ts';
@@ -62,13 +66,32 @@ function fakeCli(overrides: Partial<ContiniaCli> = {}): { [K in keyof ContiniaCl
   } as { [K in keyof ContiniaCli]: ReturnType<typeof mock> };
 }
 
+/** Absolute path of the fake PR worktree. */
+const WORKTREE = resolve('/state/work/42/repo');
+const CHANGED = ['base-application/src/MergeRule.Codeunit.al'];
+
+function fakeProductSource() {
+  return {
+    checkout: mock(async (_p: ProductProfile, _id: number, _s: PrSource) => WORKTREE),
+    changedFiles: mock(async (_p: ProductProfile, _id: number, _s: PrSource) => CHANGED),
+    restore: mock(async (_p: ProductProfile, _id: number, _s: PrSource) => {}),
+    release: mock(async (_p: ProductProfile, _id: number) => {}),
+    sweep: mock(async () => {}),
+  };
+}
+
 function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<typeof stageQuery>; saved?: PipelineState } = {}) {
   const store = new Map<string, PipelineState>();
   const cli = opts.cli ?? fakeCli();
   const query = opts.query ?? stageQuery(outputs);
+  const source = fakeProductSource();
   const deps = {
     stageDeps: { query, readPrompt: (name: string) => `<${name}>` },
     cli: () => cli as unknown as ContiniaCli,
+    productSource: mock((_config: AppConfig) => source as ProductSource),
+    publishBranchApps: mock(
+      async (_deps: BranchPublishDeps, _args: BranchPublishArgs): Promise<BranchPublishResult> => ({ ok: true, apps: ['base-application'] }),
+    ),
     waitForRunning: mock(async () => ({ id: 'env-1', name: 'n', url: 'u', status: 'Running' })),
     loadState: mock(() => opts.saved),
     saveState: mock((path: string, state: PipelineState) => {
@@ -87,7 +110,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
       { dir: 'banking-w1', name: 'Continia Banking W1', dependencies: [], dependencyIds: {}, id: 'w1-app-id', application: '29.0.0.0' },
     ]),
   } satisfies PipelineDeps;
-  return { deps, cli, query, store };
+  return { deps, cli, query, store, source };
 }
 
 describe('buildBrief', () => {
@@ -585,5 +608,178 @@ describe('runPipeline — state files from before product profiles', () => {
     const result = await runPipeline(config, { ...context, productKey: 'dc' }, { resume: true }, deps);
     expect(result.status).toBe('success');
     expect(store.get(itemPaths(config, 42).statePath)!.productKey).toBe('dc');
+  });
+});
+
+describe('runPipeline — pull request source', () => {
+  const pr: PrSource = { prId: 63104, sourceBranch: 'feature/merge-rules', targetBranch: 'main', headCommit: '0123456789abcdef0123' };
+  const withPr: WorkItemContext = { ...context, source: pr };
+  const banking = testProducts().find((p) => p.key === 'banking')!;
+
+  /** Every CLI call in call order, as [method, ...args]. */
+  function cliCalls(cli: ReturnType<typeof fakeCli>): unknown[][] {
+    const calls: Array<{ order: number; call: unknown[] }> = [];
+    for (const [name, fn] of Object.entries(cli)) {
+      fn.mock.calls.forEach((args, i) => calls.push({ order: fn.mock.invocationCallOrder[i]!, call: [name, ...args] }));
+    }
+    return calls.sort((a, b) => a.order - b.order).map((c) => c.call);
+  }
+
+  test('without a source the run is exactly today\'s run', async () => {
+    const { deps, cli, source } = makeDeps();
+    const seen: string[] = [];
+    const result = await runPipeline(testConfig(), context, { onStage: (s) => seen.push(s) }, deps);
+    expect(result.status).toBe('success');
+    expect(seen).toEqual(['profile', 'generate', 'validate', 'provision', 'activate', 'deploy', 'verify']);
+    expect(cliCalls(cli)).toEqual([
+      ['createEnvironment', 'Demo #42 Demo merge rules', 'profile-1'],
+      ['installAppById', 'env-1', ACTIVATION_APP_ID],
+      ['installDependencies', 'env-1', 'banking-w1', resolve(banking.repoPath)],
+      ['installAppById', 'env-1', 'w1-app-id'],
+      ['listApps', 'env-1'],
+      ['getEnvironment', 'env-1'],
+      ['getUsers', 'env-1'],
+    ]);
+    expect(deps.productSource).not.toHaveBeenCalled();
+    expect(source.checkout).not.toHaveBeenCalled();
+    expect(deps.publishBranchApps).not.toHaveBeenCalled();
+    expect(result.source).toBeUndefined();
+  });
+
+  test('with a source: checks out, runs on the worktree and publishes the PR before deploy', async () => {
+    const { deps, cli, query, source, store } = makeDeps();
+    const seen: string[] = [];
+    const result = await runPipeline(testConfig(), withPr, { onStage: (s) => seen.push(s) }, deps);
+
+    expect(result.status).toBe('success');
+    expect(result.source).toEqual(pr);
+    expect(seen).toEqual(['profile', 'generate', 'validate', 'provision', 'activate', 'branch', 'deploy', 'verify']);
+    expect(source.checkout.mock.calls[0]!.slice(1)).toEqual([42, pr]);
+    expect(deps.discoverApps).toHaveBeenCalledWith(WORKTREE);
+
+    expect(query).toHaveBeenCalledTimes(3);
+    for (const call of query.mock.calls) {
+      expect((call[0].options.additionalDirectories as string[])[0]).toBe(WORKTREE);
+      expect(String(call[0].prompt)).toContain(`- continia-banking repo (read-only): ${WORKTREE}`);
+      expect(String(call[0].prompt)).toContain(
+        'Source: pull request 63104, branch feature/merge-rules, commit 01234567. The feature is expected in this code; report it as a gap when it is not.',
+      );
+    }
+
+    // The country app's dependencies go on from the worktree; the app itself comes from the branch.
+    expect(cli.installAppById.mock.calls.map((c) => c[1])).toEqual([ACTIVATION_APP_ID]);
+    expect(cli.installDependencies.mock.calls[0]).toEqual(['env-1', 'banking-w1', WORKTREE]);
+
+    expect(deps.publishBranchApps).toHaveBeenCalledTimes(1);
+    const args = deps.publishBranchApps.mock.calls[0]![1];
+    expect(args).toMatchObject({
+      envId: 'env-1', repoPath: WORKTREE, localization: 'base', changedFiles: CHANGED, timeoutMs: 45 * 60_000,
+    });
+    expect(args.unpublishDependents).toBeUndefined();
+    expect(args.apps.map((a) => a.dir)).toEqual(['base-application', 'banking-dk', 'banking-w1']);
+    expect(source.restore.mock.invocationCallOrder[0]!).toBeLessThan(source.changedFiles.mock.invocationCallOrder[0]!);
+    expect(source.restore.mock.invocationCallOrder[0]!).toBeLessThan(deps.publishBranchApps.mock.invocationCallOrder[0]!);
+    expect(deps.publishBranchApps.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[2]!);
+
+    const saved = [...store.values()].pop()!;
+    expect(saved.source).toEqual(pr);
+    expect(saved.branchPublished).toBe(true);
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed branch publish fails the item with the app and reason, and releases once', async () => {
+    const { deps, query, source } = makeDeps();
+    deps.publishBranchApps.mockImplementation(async () => ({ ok: false, reason: 'compile-failed: 1 error(s): AL0118', app: 'import' }));
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('publishing PR 63104 failed at import: compile-failed: 1 error(s): AL0118');
+    expect(result.source).toEqual(pr);
+    expect(result.env?.id).toBe('env-1');
+    expect(query).toHaveBeenCalledTimes(2); // deploy never ran
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed branch publish without an app names no app', async () => {
+    const { deps } = makeDeps();
+    deps.publishBranchApps.mockImplementation(async () => ({ ok: false, reason: 'no deployable apps' }));
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result.errorMessage).toBe('publishing PR 63104 failed: no deployable apps');
+  });
+
+  test('an agent stage that throws still releases the worktree once', async () => {
+    const query = mock<QueryFn>(() => {
+      throw new Error('sdk exploded');
+    });
+    const { deps, source } = makeDeps({ query });
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('an error that escapes the run still releases the worktree once', async () => {
+    const { deps, source } = makeDeps();
+    deps.saveState.mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(runPipeline(testConfig(), withPr, {}, deps)).rejects.toThrow('disk full');
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed checkout fails the item before any agent stage', async () => {
+    const { deps, query, source, cli } = makeDeps();
+    source.checkout.mockImplementation(async () => {
+      throw new Error('git fetch failed: not found');
+    });
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result).toMatchObject({ status: 'failed', errorMessage: 'checkout of PR 63104 failed: git fetch failed: not found', source: pr });
+    expect(query).not.toHaveBeenCalled();
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+    expect(deps.discoverApps).not.toHaveBeenCalled();
+  });
+
+  const done = {
+    productKey: 'banking',
+    generate: outputs.generate,
+    validate: outputs.validate,
+    profileId: 'profile-1',
+    envId: 'env-1',
+    activated: true,
+  } as PipelineState;
+
+  test('resume after the branch was published checks out the saved commit and does not publish again', async () => {
+    const { deps, source } = makeDeps({ saved: { ...done, source: pr, branchPublished: true } });
+    const seen: string[] = [];
+    const result = await runPipeline(testConfig(), context, { resume: true, onStage: (s) => seen.push(s) }, deps);
+    expect(result.status).toBe('success');
+    expect(source.checkout.mock.calls[0]![2]).toEqual(pr);
+    expect(deps.publishBranchApps).not.toHaveBeenCalled();
+    expect(seen).not.toContain('branch');
+    expect(result.source).toEqual(pr);
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('resume uses the saved source, not the item\'s current one', async () => {
+    const other: PrSource = { prId: 70000, sourceBranch: 'feature/other', targetBranch: 'main', headCommit: 'fedcba9876543210' };
+    const { deps, source } = makeDeps({ saved: { ...done, source: pr } });
+    const result = await runPipeline(testConfig(), { ...context, source: other }, { resume: true }, deps);
+    expect(source.checkout.mock.calls[0]![2]).toEqual(pr);
+    expect(deps.publishBranchApps).toHaveBeenCalledTimes(1);
+    expect(result.source).toEqual(pr);
+  });
+
+  test('resume of a state file without a source runs on main', async () => {
+    const { deps, source } = makeDeps({ saved: { ...done } });
+    const result = await runPipeline(testConfig(), withPr, { resume: true }, deps);
+    expect(result.status).toBe('success');
+    expect(deps.productSource).not.toHaveBeenCalled();
+    expect(source.checkout).not.toHaveBeenCalled();
+    expect(deps.publishBranchApps).not.toHaveBeenCalled();
+    expect(result.source).toBeUndefined();
+  });
+
+  test('a resume after deploy republishes with unpublishDependents', async () => {
+    const { deps } = makeDeps({ saved: { ...done, source: pr, deployGaps: [] } });
+    await runPipeline(testConfig(), context, { resume: true }, deps);
+    expect(deps.publishBranchApps.mock.calls[0]![1].unpublishDependents).toBe(true);
   });
 });

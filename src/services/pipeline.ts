@@ -18,6 +18,10 @@ import type { AppIdentity, ProductProfile } from '../products/profile.ts';
 import { productByKey } from '../products/profile.ts';
 import { enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
+import { createProductSource } from './product-source.ts';
+import type { ProductSource } from './product-source.ts';
+import type { PrSource } from './source-ref.ts';
+import { publishBranchApps } from './branch-publish.ts';
 
 /**
  * The per-item pipeline. LLM stages (generate, validate, deploy) each run as a
@@ -43,6 +47,8 @@ export interface WorkItemContext {
   feedback?: string[];
   /** Key of the product profile the item belongs to. Absent = banking. */
   productKey?: string;
+  /** Pull request to build the demo from. Absent = main. */
+  source?: PrSource;
 }
 
 export const generateOutputSchema = z.object({
@@ -95,6 +101,10 @@ export interface PipelineState {
   countryAppInstalled?: boolean;
   /** Product of the first attempt, so a resume keeps it. Absent in older files = banking. */
   productKey?: string;
+  /** Pull request of the first attempt, so a resume builds the same commit. Absent = main. */
+  source?: PrSource;
+  /** The product's apps from the pull request are published on the environment. */
+  branchPublished?: boolean;
 }
 
 export interface PipelineDeps {
@@ -114,11 +124,16 @@ export interface PipelineDeps {
   makeVideo: (input: Parameters<typeof makeVideo>[0]) => Promise<VideoResult>;
   /** Structure + symbol-name check of recording.yml; writes FastTab hints when clean. */
   checkRecording: (itemDir: string, ptePath: string) => string[];
+  /** Worktrees of pull requests; created only for a run with a source. */
+  productSource: (config: AppConfig) => ProductSource;
+  publishBranchApps: typeof publishBranchApps;
 }
 
 export const defaultPipelineDeps: PipelineDeps = {
   stageDeps: defaultAgentStageDeps,
   cli: (config) => createContiniaCli(config),
+  productSource: (config) => createProductSource(config),
+  publishBranchApps,
   waitForRunning,
   loadState: (path) =>
     existsSync(path) ? (JSON.parse(readFileSync(path, 'utf-8')) as PipelineState) : undefined,
@@ -163,12 +178,19 @@ function log(message: string): void {
 }
 
 /** The work item as the agent's brief. */
-export function buildBrief(context: WorkItemContext): string {
+export function buildBrief(context: WorkItemContext, source?: PrSource): string {
   const lines: string[] = [
     `## Work Item #${context.itemId}`,
     `**Type:** ${context.itemType}`,
     `**Title:** ${context.itemTitle}`,
   ];
+  if (source) {
+    lines.push(
+      '',
+      `Source: pull request ${source.prId}, branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}. ` +
+        'The feature is expected in this code; report it as a gap when it is not.',
+    );
+  }
   if (context.itemDescription) {
     lines.push('', '## Description', context.itemDescription);
   }
@@ -203,10 +225,10 @@ function previousRunBlock(paths: ItemPaths): string {
   ].join('\n');
 }
 
-function pathsBlock(config: AppConfig, product: ProductProfile, paths: ItemPaths): string {
+function pathsBlock(config: AppConfig, product: ProductProfile, repoPath: string, paths: ItemPaths): string {
   return [
     '## Paths for this item',
-    `- ${product.repoDir} repo (read-only): ${resolve(product.repoPath)}`,
+    `- ${product.repoDir} repo (read-only): ${resolve(repoPath)}`,
     `- Recording script file: ${paths.scriptPath}`,
     `- PTE folder (app.json goes directly here): ${paths.ptePath}`,
     `- continia CLI: \`${config.continiaCliPath} <command>\` (already signed in; no --auth-method or --token)`,
@@ -228,9 +250,9 @@ export interface PipelineOptions {
   onStage?: (stage: PipelineStage) => void;
 }
 
-/** The pipeline's steps in run order; recording and video run only for video items. */
+/** The pipeline's steps in run order; branch runs only for a pull request, recording and video only for video items. */
 export const PIPELINE_STAGES = [
-  'profile', 'generate', 'validate', 'provision', 'activate', 'deploy', 'verify', 'recording', 'video',
+  'profile', 'generate', 'validate', 'provision', 'activate', 'branch', 'deploy', 'verify', 'recording', 'video',
 ] as const;
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
@@ -255,6 +277,10 @@ export async function runPipeline(
   // Resume keeps the mode of the first attempt (the tag is gone by then).
   const mode: ItemMode = options.mode ?? state.mode ?? 'script';
   state.mode = mode;
+  // The source is fixed by the first attempt: a resume builds the commit its environment has.
+  // A state file without one was a run on main.
+  if (!loaded && context.source) state.source = context.source;
+  const source = state.source;
 
   const base = () => ({
     scriptPath: paths.scriptPath,
@@ -268,6 +294,7 @@ export async function runPipeline(
     ],
     stages,
     costUsd: stages.reduce((sum, s) => sum + s.costUsd, 0),
+    ...(source ? { source } : {}),
   });
 
   const failed = async (errorMessage: string): Promise<ScriptResult> => {
@@ -308,221 +335,273 @@ export async function runPipeline(
     return failed(`product "${product.key}" needs required products, which is not supported yet`);
   }
   state.productKey = product.key;
-  const readDirs = [product.repoPath];
 
-  const productApps = deps.discoverApps(product.repoPath);
-  const countryDir = countryAppDir(productApps, product, config.envLocalization);
-  if (!state.envId && !state.profileId) {
-    enter('profile');
+  // A pull request is built from its own worktree, which stands in for the product repo all run.
+  const productSource = source ? deps.productSource(config) : undefined;
+  let repoPath = product.repoPath;
+  if (source && productSource) {
     try {
-      if (config.envProfileId) {
-        state.profileId = config.envProfileId;
-      } else {
-        const required = requiredBcVersion(productApps);
-        if (!required) {
-          return failed(
-            `no app.json under ${product.repoPath} declares "application" or "platform"; ` +
-              'set CONTINIA_ENV_PROFILE_ID to pin a profile',
-          );
+      repoPath = await productSource.checkout(product, context.itemId, source);
+    } catch (err) {
+      return failed(`checkout of PR ${source.prId} failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  try {
+    const readDirs = [repoPath];
+
+    const productApps = deps.discoverApps(repoPath);
+    const countryDir = countryAppDir(productApps, product, config.envLocalization);
+    if (!state.envId && !state.profileId) {
+      enter('profile');
+      try {
+        if (config.envProfileId) {
+          state.profileId = config.envProfileId;
+        } else {
+          const required = requiredBcVersion(productApps);
+          if (!required) {
+            return failed(
+              `no app.json under ${repoPath} declares "application" or "platform"; ` +
+                'set CONTINIA_ENV_PROFILE_ID to pin a profile',
+            );
+          }
+          const profile = await selectProfile(cli, required, config.envLocalization, (m) => log(`  ${m}`));
+          log(`  ${product.repoDir} requires BC ${required}: using ${profile.description || profile.id} (${profile.id})`);
+          state.profileId = profile.id;
         }
-        const profile = await selectProfile(cli, required, config.envLocalization, (m) => log(`  ${m}`));
-        log(`  ${product.repoDir} requires BC ${required}: using ${profile.description || profile.id} (${profile.id})`);
-        state.profileId = profile.id;
+      } catch (err) {
+        return failed(`profile selection failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const brief = buildBrief(context, source);
+    const where = pathsBlock(config, product, repoPath, paths);
+
+    // A. Generate: research, PTE, recording script.
+    if (!state.generate) {
+      enter('generate');
+      const run = await runAgentStage(
+        config,
+        'generate',
+        ['invariants', 'generate'],
+        // Only generate sees the earlier output as a previous version; by validate it is this run's.
+        previous ? `${brief}\n\n${where}\n\n${previousRunBlock(paths)}` : `${brief}\n\n${where}`,
+        generateOutputSchema,
+        deps.stageDeps,
+        readDirs,
+      );
+      if (!record(run)) return failed(run.error);
+      if (run.output.status === 'failed') {
+        return failed(run.output.errorMessage || 'generate stage failed without a message');
+      }
+      if (!deps.fileExists(paths.scriptPath)) return failed(`recording script not written to ${paths.scriptPath}`);
+      if (!deps.fileExists(join(paths.ptePath, 'app.json'))) return failed(`PTE app.json not written in ${paths.ptePath}`);
+      state.generate = run.output;
+      save();
+    }
+
+    // The PTE sees internal objects only with the identity the product repo grants
+    // through internalsVisibleTo. Enforced in code on every run, resumes included,
+    // so an older or slightly wrong app.json never reaches deploy.
+    try {
+      const changes = deps.enforcePteIdentity(paths.ptePath, identity);
+      if (changes.length) log(`  PTE identity fixed: ${changes.join('; ')}`);
+      const activation = deps.enforcePteActivation(paths.ptePath, product);
+      if (activation.length) log(`  PTE activation added: ${activation.join('; ')}`);
+    } catch (err) {
+      return failed(`PTE check failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // B. Validate: blocking gate; the stage fixes and re-validates on its own.
+    if (state.validate?.status !== 'passed') {
+      enter('validate');
+      const run = await runAgentStage(
+        config,
+        'validate',
+        ['invariants', 'validate'],
+        `${brief}\n\n${where}`,
+        validateOutputSchema,
+        deps.stageDeps,
+        readDirs,
+      );
+      if (!record(run)) return failed(run.error);
+      state.validate = run.output;
+      save();
+      if (run.output.status === 'blocked') {
+        return failed(`demo data validation blocked: ${run.output.blockers.join('; ') || 'no details'}`);
+      }
+    }
+
+    try {
+      // C. Provision a fresh environment and wait for it.
+      enter('provision');
+      if (!state.envId) {
+        if (!state.profileId) return failed('no profile resolved for provisioning');
+        log(`  Provisioning environment from profile ${state.profileId}...`);
+        state.envId = await cli.createEnvironment(envName(context), state.profileId);
+        save();
+      }
+      await deps.waitForRunning(cli, state.envId, config.envReadyTimeoutMinutes * 60_000);
+
+      // D. Activate: Continia products need the activation app before any deploy.
+      // From a pull request the country app is published from the worktree by the branch step, so
+      // only its dependencies go on here, and only until that step has run.
+      const countryStep = !state.countryAppInstalled && !state.branchPublished && countryDir;
+      if (!state.activated || countryStep) enter('activate');
+      if (!state.activated) {
+        const install = await cli.installAppById(state.envId, ACTIVATION_APP_ID);
+        if (!install.installed) {
+          return failed(`activation app install failed (${install.reasonCode ?? 'no reason code'})`);
+        }
+        state.activated = true;
+        save();
+      }
+
+      // A product's activation can require its country app (Continia Banking - W1 for base), so the
+      // country app's dependencies and the app itself go on before the PTE, which activates.
+      if (countryStep) {
+        const country = productApps.find((app) => app.dir === countryStep);
+        if (!country?.id) return failed(`no app id in ${countryStep}/app.json`);
+        await cli.installDependencies(state.envId, countryStep, resolve(repoPath));
+        if (!source) {
+          const install = await cli.installAppById(state.envId, country.id);
+          if (!install.installed) {
+            return failed(`country app "${country.name}" install failed (${install.reasonCode ?? 'no reason code'})`);
+          }
+          state.countryAppInstalled = true;
+          save();
+        }
       }
     } catch (err) {
-      return failed(`profile selection failed: ${err instanceof Error ? err.message : String(err)}`);
+      return failed(`environment setup failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }
 
-  const brief = buildBrief(context);
-  const where = pathsBlock(config, product, paths);
-
-  // A. Generate: research, PTE, recording script.
-  if (!state.generate) {
-    enter('generate');
-    const run = await runAgentStage(
-      config,
-      'generate',
-      ['invariants', 'generate'],
-      // Only generate sees the earlier output as a previous version; by validate it is this run's.
-      previous ? `${brief}\n\n${where}\n\n${previousRunBlock(paths)}` : `${brief}\n\n${where}`,
-      generateOutputSchema,
-      deps.stageDeps,
-      readDirs,
-    );
-    if (!record(run)) return failed(run.error);
-    if (run.output.status === 'failed') {
-      return failed(run.output.errorMessage || 'generate stage failed without a message');
-    }
-    if (!deps.fileExists(paths.scriptPath)) return failed(`recording script not written to ${paths.scriptPath}`);
-    if (!deps.fileExists(join(paths.ptePath, 'app.json'))) return failed(`PTE app.json not written in ${paths.ptePath}`);
-    state.generate = run.output;
-    save();
-  }
-
-  // The PTE sees internal objects only with the identity the product repo grants
-  // through internalsVisibleTo. Enforced in code on every run, resumes included,
-  // so an older or slightly wrong app.json never reaches deploy.
-  try {
-    const changes = deps.enforcePteIdentity(paths.ptePath, identity);
-    if (changes.length) log(`  PTE identity fixed: ${changes.join('; ')}`);
-    const activation = deps.enforcePteActivation(paths.ptePath, product);
-    if (activation.length) log(`  PTE activation added: ${activation.join('; ')}`);
-  } catch (err) {
-    return failed(`PTE check failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  // B. Validate: blocking gate; the stage fixes and re-validates on its own.
-  if (state.validate?.status !== 'passed') {
-    enter('validate');
-    const run = await runAgentStage(
-      config,
-      'validate',
-      ['invariants', 'validate'],
-      `${brief}\n\n${where}`,
-      validateOutputSchema,
-      deps.stageDeps,
-      readDirs,
-    );
-    if (!record(run)) return failed(run.error);
-    state.validate = run.output;
-    save();
-    if (run.output.status === 'blocked') {
-      return failed(`demo data validation blocked: ${run.output.blockers.join('; ') || 'no details'}`);
-    }
-  }
-
-  try {
-    // C. Provision a fresh environment and wait for it.
-    enter('provision');
-    if (!state.envId) {
-      if (!state.profileId) return failed('no profile resolved for provisioning');
-      log(`  Provisioning environment from profile ${state.profileId}...`);
-      state.envId = await cli.createEnvironment(envName(context), state.profileId);
-      save();
-    }
-    await deps.waitForRunning(cli, state.envId, config.envReadyTimeoutMinutes * 60_000);
-
-    // D. Activate: Continia products need the activation app before any deploy.
-    if (!state.activated || (!state.countryAppInstalled && countryDir)) enter('activate');
-    if (!state.activated) {
-      const install = await cli.installAppById(state.envId, ACTIVATION_APP_ID);
-      if (!install.installed) {
-        return failed(`activation app install failed (${install.reasonCode ?? 'no reason code'})`);
+    // D2. Branch: publish the product's apps from the pull request, exactly at its head commit.
+    if (source && productSource && !state.branchPublished) {
+      enter('branch');
+      const fail = (reason: string, app?: string) =>
+        failed(`publishing PR ${source.prId} failed${app ? ` at ${app}` : ''}: ${reason}`);
+      if (!state.envId) return fail('no environment');
+      let changedFiles: string[];
+      try {
+        // An agent stage may have changed files in the worktree; publish what the PR holds.
+        await productSource.restore(product, context.itemId, source);
+        changedFiles = await productSource.changedFiles(product, context.itemId, source);
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err));
       }
-      state.activated = true;
+      const published = await deps.publishBranchApps(
+        { cli, log: (m) => log(`  ${m}`) },
+        {
+          envId: state.envId,
+          repoPath,
+          product,
+          apps: productApps,
+          localization: config.envLocalization,
+          changedFiles,
+          timeoutMs: config.branchDeployTimeoutMinutes * 60_000,
+          ...(options.resume && state.deployGaps !== undefined ? { unpublishDependents: true } : {}),
+        },
+      );
+      if (!published.ok) return fail(published.reason, published.app);
+      state.branchPublished = true;
       save();
     }
 
-    // A product's activation can require its country app (Continia Banking - W1 for base), so the
-    // country app's dependencies and the app itself go on before the PTE, which activates.
-    if (!state.countryAppInstalled && countryDir) {
-      const country = productApps.find((app) => app.dir === countryDir);
-      if (!country?.id) return failed(`no app id in ${countryDir}/app.json`);
-      await cli.installDependencies(state.envId, countryDir, resolve(product.repoPath));
-      const install = await cli.installAppById(state.envId, country.id);
-      if (!install.installed) {
-        return failed(`country app "${country.name}" install failed (${install.reasonCode ?? 'no reason code'})`);
-      }
-      state.countryAppInstalled = true;
-      save();
-    }
-  } catch (err) {
-    return failed(`environment setup failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  // E. Deploy: symbols, compile, publish, fix loop.
-  if (!state.deployGaps) {
-    enter('deploy');
-    const deployPrompt = [
-      brief,
-      where,
-      '## Environment',
-      `- Environment id: ${state.envId}`,
-      '- It is running and activated.',
-      `- Publish banking-demo first: ${state.generate.needsBankingDemo ? 'yes' : 'no'}`,
-      `- Country app for localization '${config.envLocalization}': ${countryDir ?? 'none found'} (already installed)`,
-    ].join('\n\n');
-    const run = await runAgentStage(
-      config,
-      'deploy',
-      ['invariants', 'deploy'],
-      deployPrompt,
-      deployOutputSchema,
-      deps.stageDeps,
-      readDirs,
-    );
-    if (!record(run)) return failed(run.error);
-    if (run.output.status === 'failed') {
-      return failed(run.output.errorMessage || 'deploy stage failed without a message');
-    }
-    state.deployGaps = run.output.gaps;
-    save();
-  }
-
-  // F. Verify the PTE is installed, then collect credentials.
-  enter('verify');
-  try {
-    const appName = deps.readAppName(paths.ptePath);
-    const apps = await cli.listApps(state.envId);
-    if (!apps.some((app) => app.name === appName)) {
-      return failed(`deploy reported success but "${appName}" is not installed on ${state.envId}`);
-    }
-    const env = await collectEnv(cli, state.envId);
-    if (mode !== 'video') return { ...base(), status: 'success', env };
-    const itemDir = join(paths.scriptPath, '..');
-    const videoFailed = (error: string): ScriptResult => {
-      log(`  Video failed: ${error}`);
-      return { ...base(), status: 'success', env, video: { ok: false, error } };
-    };
-
-    // G. Recording: written after deploy, when the PTE's symbols (Microsoft's included) are on disk.
-    if (!state.recordingChecked) {
-      enter('recording');
-      const recordingPrompt = [
+    // E. Deploy: symbols, compile, publish, fix loop.
+    if (!state.deployGaps) {
+      enter('deploy');
+      const deployPrompt = [
         brief,
         where,
-        '## Recording tools',
-        `- Recording script to turn into a recording: ${paths.scriptPath}`,
-        `- Write: ${join(itemDir, 'recording.yml')} and ${join(itemDir, 'narration.yml')}`,
-        `- Look up a page's real names: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>"\``,
-        `- Check your recording: \`bun src/cli/index.ts recording-check "${itemDir}" "${paths.ptePath}"\``,
+        '## Environment',
+        `- Environment id: ${state.envId}`,
+        '- It is running and activated.',
+        `- Publish banking-demo first: ${state.generate.needsBankingDemo ? 'yes' : 'no'}`,
+        `- Country app for localization '${config.envLocalization}': ${countryDir ?? 'none found'} (already installed)`,
       ].join('\n\n');
-      const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps, readDirs);
-      if (!record(run)) return videoFailed(run.error);
-      if (run.output.status === 'failed') return videoFailed(run.output.errorMessage || 'recording stage failed without a message');
-      const problems = deps.checkRecording(itemDir, paths.ptePath);
-      if (problems.length) return videoFailed(`recording.yml failed the check: ${problems.join('; ')}`);
-      state.recordingChecked = true;
+      const run = await runAgentStage(
+        config,
+        'deploy',
+        ['invariants', 'deploy'],
+        deployPrompt,
+        deployOutputSchema,
+        deps.stageDeps,
+        readDirs,
+      );
+      if (!record(run)) return failed(run.error);
+      if (run.output.status === 'failed') {
+        return failed(run.output.errorMessage || 'deploy stage failed without a message');
+      }
+      state.deployGaps = run.output.gaps;
       save();
     }
-    const reused = state.videoAttempted === true;
-    state.videoAttempted = true;
-    save();
-    enter('video');
-    log('  Recording demo video...');
-    const video = await deps.makeVideo({
-      itemDir: join(paths.scriptPath, '..'),
-      url: env.url,
-      user: env.username,
-      password: env.password,
-      config,
-    });
-    if (!video.ok) log(`  Video failed: ${video.error}`);
-    const result = base();
-    if (reused) {
-      result.gaps.push(
-        'video: re-recorded on an environment an earlier recording already used; the demo data may not be in its starting state',
-      );
+
+    // F. Verify the PTE is installed, then collect credentials.
+    enter('verify');
+    try {
+      const appName = deps.readAppName(paths.ptePath);
+      const apps = await cli.listApps(state.envId);
+      if (!apps.some((app) => app.name === appName)) {
+        return failed(`deploy reported success but "${appName}" is not installed on ${state.envId}`);
+      }
+      const env = await collectEnv(cli, state.envId);
+      if (mode !== 'video') return { ...base(), status: 'success', env };
+      const itemDir = join(paths.scriptPath, '..');
+      const videoFailed = (error: string): ScriptResult => {
+        log(`  Video failed: ${error}`);
+        return { ...base(), status: 'success', env, video: { ok: false, error } };
+      };
+
+      // G. Recording: written after deploy, when the PTE's symbols (Microsoft's included) are on disk.
+      if (!state.recordingChecked) {
+        enter('recording');
+        const recordingPrompt = [
+          brief,
+          where,
+          '## Recording tools',
+          `- Recording script to turn into a recording: ${paths.scriptPath}`,
+          `- Write: ${join(itemDir, 'recording.yml')} and ${join(itemDir, 'narration.yml')}`,
+          `- Look up a page's real names: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>"\``,
+          `- Check your recording: \`bun src/cli/index.ts recording-check "${itemDir}" "${paths.ptePath}"\``,
+        ].join('\n\n');
+        const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps, readDirs);
+        if (!record(run)) return videoFailed(run.error);
+        if (run.output.status === 'failed') return videoFailed(run.output.errorMessage || 'recording stage failed without a message');
+        const problems = deps.checkRecording(itemDir, paths.ptePath);
+        if (problems.length) return videoFailed(`recording.yml failed the check: ${problems.join('; ')}`);
+        state.recordingChecked = true;
+        save();
+      }
+      const reused = state.videoAttempted === true;
+      state.videoAttempted = true;
+      save();
+      enter('video');
+      log('  Recording demo video...');
+      const video = await deps.makeVideo({
+        itemDir: join(paths.scriptPath, '..'),
+        url: env.url,
+        user: env.username,
+        password: env.password,
+        config,
+      });
+      if (!video.ok) log(`  Video failed: ${video.error}`);
+      const result = base();
+      if (reused) {
+        result.gaps.push(
+          'video: re-recorded on an environment an earlier recording already used; the demo data may not be in its starting state',
+        );
+      }
+      return {
+        ...result,
+        status: 'success',
+        env,
+        video: video.ok ? { ok: true, path: video.videoPath } : { ok: false, error: video.error },
+      };
+    } catch (err) {
+      return failed(`verification failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return {
-      ...result,
-      status: 'success',
-      env,
-      video: video.ok ? { ok: true, path: video.videoPath } : { ok: false, error: video.error },
-    };
-  } catch (err) {
-    return failed(`verification failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    if (source && productSource) await productSource.release(product, context.itemId);
   }
 }
 
