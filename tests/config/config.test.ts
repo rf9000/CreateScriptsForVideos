@@ -222,6 +222,16 @@ describe("loadConfig", () => {
       expect(loadConfig({ ...validEnv, COST_LOG_PATH: "/x/l.jsonl" }).costLogPath).toBe("/x/l.jsonl");
     });
 
+    it("reads the PR branch demo settings", () => {
+      expect(loadConfig(validEnv).prBranchDemos).toBe(true);
+      expect(loadConfig({ ...validEnv, PR_BRANCH_DEMOS: "false" }).prBranchDemos).toBe(false);
+      expect(loadConfig(validEnv).branchDeployTimeoutMinutes).toBe(45);
+      expect(loadConfig({ ...validEnv, BRANCH_DEPLOY_TIMEOUT_MINUTES: "10" }).branchDeployTimeoutMinutes).toBe(10);
+      expect(() => loadConfig({ ...validEnv, BRANCH_DEPLOY_TIMEOUT_MINUTES: "0" })).toThrow("Invalid configuration");
+      expect(loadConfig(validEnv).stateDir).toBe(".state");
+      expect(loadConfig({ ...validEnv, STATE_DIR: "/app/.state" }).stateDir).toBe("/app/.state");
+    });
+
     it("picks the continia auth method: explicit, else api-token with a token, else azure-ad", () => {
       expect(loadConfig({ ...validEnv, CONTINIA_API_TOKEN: "t" }).continiaAuthMethod).toBe("api-token");
       expect(loadConfig({ ...validEnv, CONTINIA_API_TOKEN: "" }).continiaAuthMethod).toBe("azure-ad");

@@ -38,6 +38,40 @@ describe('loadProfiles', () => {
     expect(banking.dataAppIdentity?.id).toBe('6e549e35-d1b2-4878-a37a-a736c22f35bf');
   });
 
+  test('the Banking profile carries the PR branch fields', () => {
+    const banking = loadProfiles('products', '/repos')[0]!;
+    expect(banking.adoRepository).toBe('Continia Banking');
+    expect(banking.testAppSubPaths).toEqual([
+      'base-application-test', 'import-test', 'export-test', 'csv-import-test',
+      'psp-test', 'fullflow-test', 'performance-test',
+    ]);
+    expect(banking.worktreeOverlay).toBe('config/worktree-overlay/banking');
+    expect(banking.rulesetSubPath).toBe('Banking Rulesets/.cli-ruleset.json');
+    expect(banking.rulesetOverrides).toEqual({ 'banking-demo': 'Banking Rulesets/Compiler.ruleset.json' });
+  });
+
+  test('loads the PR branch fields when given', () => {
+    const extra = {
+      adoRepository: 'Repo', testAppSubPaths: ['t1'], worktreeOverlay: 'ov',
+      rulesetSubPath: 'r.json', rulesetOverrides: { a: 'b.json' },
+    };
+    const [p] = loadProfiles('/products', '/repos', {}, fakeDir({ 'dc.json': { ...VALID, ...extra } }));
+    expect(p).toMatchObject(extra);
+  });
+
+  test('defaults the PR branch fields', () => {
+    const [p] = loadProfiles('/products', '/repos', {}, fakeDir({ 'dc.json': VALID }));
+    expect(p!.testAppSubPaths).toEqual([]);
+    expect(p!.rulesetOverrides).toEqual({});
+    expect(p!.adoRepository).toBeUndefined();
+    expect(p!.worktreeOverlay).toBeUndefined();
+    expect(p!.rulesetSubPath).toBeUndefined();
+  });
+
+  test('still rejects an unknown field', () => {
+    expect(() => loadProfiles('/products', '/repos', {}, fakeDir({ 'dc.json': { ...VALID, bogus: 1 } }))).toThrow('dc.json');
+  });
+
   test('applies a repo override', () => {
     const profiles = loadProfiles('products', '/repos', { banking: '/elsewhere/cb' });
     expect(profiles[0]!.repoPath).toBe(resolve('/elsewhere/cb'));

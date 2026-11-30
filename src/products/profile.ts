@@ -38,6 +38,16 @@ const profileSchema = z.strictObject({
   demoAppSubPaths: z.array(text).default([]),
   requires: z.array(z.array(text).min(1)).default([]),
   activation: activationSchema.optional(),
+  /** Azure DevOps repository whose pull requests can supply the demo's code. */
+  adoRepository: text.optional(),
+  /** Sub-paths of test apps in the repo; never published. */
+  testAppSubPaths: z.array(text).default([]),
+  /** Repo-relative folder of files overlaid on a PR worktree before building. */
+  worktreeOverlay: text.optional(),
+  /** Repo-relative path of the ruleset used when compiling. */
+  rulesetSubPath: text.optional(),
+  /** App sub-path -> repo-relative ruleset replacing rulesetSubPath for that app. */
+  rulesetOverrides: z.record(text, text).default({}),
 });
 
 export type AppIdentity = z.infer<typeof identitySchema>;

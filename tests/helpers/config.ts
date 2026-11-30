@@ -30,6 +30,9 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     outputRetentionDays: 14,
     costLogPath: '.state/cost-ledger.jsonl',
     jobsPath: '.state/jobs.json',
+    stateDir: '.state',
+    prBranchDemos: true,
+    branchDeployTimeoutMinutes: 45,
     watchConcurrency: 1,
     stages: {
       generate: { model: 'gen-model', maxTurns: 150, timeoutMinutes: 60 },

@@ -15,6 +15,19 @@
     "publisher": "Continia Software Partner"
   },
   "demoAppSubPaths": ["banking-demo"],
+  "adoRepository": "Continia Banking",
+  "testAppSubPaths": [
+    "base-application-test",
+    "import-test",
+    "export-test",
+    "csv-import-test",
+    "psp-test",
+    "fullflow-test",
+    "performance-test"
+  ],
+  "worktreeOverlay": "config/worktree-overlay/banking",
+  "rulesetSubPath": "Banking Rulesets/.cli-ruleset.json",
+  "rulesetOverrides": { "banking-demo": "Banking Rulesets/Compiler.ruleset.json" },
   "activation": {
     "variable": "CoreMgt: Codeunit \"CTS-CB Core Mgt.\"",
     "isActive": "CoreMgt.IsAppActive(false, false)",

@@ -50,6 +50,12 @@ export interface AppConfig {
   costLogPath: string;
   /** Items in flight and their current stage (JSON), read by the dashboard for its stage chips. */
   jobsPath: string;
+  /** Root of the pipeline's saved state (mirrors, worktrees, ledger, jobs). */
+  stateDir: string;
+  /** Build the demo from a work item's pull request branch when it has one. */
+  prBranchDemos: boolean;
+  /** How long the branch deploy may take. */
+  branchDeployTimeoutMinutes: number;
   /** Max work items processed in parallel per poll cycle. 1 = sequential (default). */
   watchConcurrency: number;
   /** Settings for each LLM stage of the pipeline. */
