@@ -4,17 +4,22 @@ import type {
   WorkItemResponse,
   WiqlQueryResult,
   WorkItemUpdate,
+  WorkItemRelation,
+  PullRequest,
 } from '../types/index.ts';
 
 export class AzureDevOpsError extends Error {
   override readonly name = 'AzureDevOpsError';
   readonly statusCode: number;
+  /** Same as statusCode; the name callers outside this module look for. */
+  readonly status: number;
   /** Milliseconds from a Retry-After header, when the API sent one (429). */
   readonly retryAfterMs?: number;
 
   constructor(message: string, statusCode: number, retryAfterMs?: number) {
     super(message);
     this.statusCode = statusCode;
+    this.status = statusCode;
     this.retryAfterMs = retryAfterMs;
   }
 }
@@ -24,7 +29,10 @@ export async function adoFetch<T>(
   path: string,
   options?: RequestInit,
 ): Promise<T> {
-  const url = `${config.orgUrl}/${config.project}/_apis/${path}`;
+  // A leading slash marks an organisation-level path (no project segment).
+  const url = path.startsWith('/')
+    ? `${config.orgUrl}${path}`
+    : `${config.orgUrl}/${config.project}/_apis/${path}`;
   const authHeader =
     'Basic ' + Buffer.from(':' + config.pat).toString('base64');
 
@@ -336,4 +344,42 @@ export async function linkAttachment(
       },
     ]),
   }, DEFAULT_RETRY_DELAYS, false);
+}
+
+interface PullRequestResponse {
+  pullRequestId: number;
+  status: string;
+  sourceRefName: string;
+  targetRefName: string;
+  repository: { name: string };
+  lastMergeSourceCommit: { commitId: string };
+}
+
+/** Read a pull request. Organisation level: the id alone identifies it. */
+export async function getPullRequest(config: AppConfig, id: number): Promise<PullRequest> {
+  const data = await adoFetchWithRetry<PullRequestResponse>(
+    config,
+    `/_apis/git/pullrequests/${id}?api-version=7.0`,
+  );
+  return {
+    id: data.pullRequestId,
+    status: data.status,
+    sourceRefName: data.sourceRefName,
+    targetRefName: data.targetRefName,
+    repositoryName: data.repository.name,
+    headCommit: data.lastMergeSourceCommit.commitId,
+  };
+}
+
+const PULL_REQUEST_LINK = /^vstfs:\/\/\/Git\/PullRequestId\/[^/]+\/[^/]+\/(\d+)$/i;
+
+/** Pull request ids from a work item's artifact links, ascending, no duplicates. */
+export function pullRequestIds(relations: WorkItemRelation[] | undefined): number[] {
+  const ids = new Set<number>();
+  for (const relation of relations ?? []) {
+    if (relation.rel !== 'ArtifactLink') continue;
+    const match = PULL_REQUEST_LINK.exec(relation.url.replace(/%2f/gi, '/'));
+    if (match) ids.add(Number(match[1]));
+  }
+  return [...ids].sort((a, b) => a - b);
 }

@@ -16,6 +16,8 @@ import {
   removeTagFromWorkItem,
   uploadAttachment,
   linkAttachment,
+  pullRequestIds,
+  getPullRequest,
 } from '../../src/sdk/azure-devops-client.ts';
 
 const originalFetch = globalThis.fetch;
@@ -709,6 +711,74 @@ describe('error handling', () => {
       expect(adoErr.statusCode).toBe(404);
       expect(adoErr.name).toBe('AzureDevOpsError');
       expect(adoErr.message).toContain('404');
+    }
+  });
+});
+
+describe('pullRequestIds', () => {
+  const link = (url: string, rel = 'ArtifactLink') => ({ rel, url });
+  const pr = 'vstfs:///Git/PullRequestId/fe625cb4-1b5a-47d3-ac70-74d6ff992324%2Fa838fce3-3b9c-4c78-beec-cb4cf5983144%2F';
+
+  test('extracts the id from a stored pull request link', () => {
+    expect(pullRequestIds([link(`${pr}63104`)])).toEqual([63104]);
+  });
+
+  test('accepts lower-case %2f separators', () => {
+    expect(pullRequestIds([link(`${pr.replace(/%2F/g, '%2f')}63104`)])).toEqual([63104]);
+  });
+
+  test('ignores branch links and other relation types', () => {
+    expect(
+      pullRequestIds([
+        link('vstfs:///Git/Ref/fe625cb4-1b5a-47d3-ac70-74d6ff992324%2Fa838fce3-3b9c-4c78-beec-cb4cf5983144%2FGBmain'),
+        link('https://dev.azure.com/org/_apis/wit/workItems/5', 'System.LinkTypes.Hierarchy-Forward'),
+        link(`${pr}7`, 'Hyperlink'),
+      ]),
+    ).toEqual([]);
+  });
+
+  test('undefined gives an empty list', () => {
+    expect(pullRequestIds(undefined)).toEqual([]);
+  });
+
+  test('de-duplicates and sorts ascending', () => {
+    expect(pullRequestIds([link(`${pr}90`), link(`${pr}12`), link(`${pr}90`)])).toEqual([12, 90]);
+  });
+});
+
+describe('getPullRequest', () => {
+  const body = {
+    pullRequestId: 63104,
+    status: 'active',
+    sourceRefName: 'refs/heads/feature/x',
+    targetRefName: 'refs/heads/main',
+    repository: { name: 'continia-banking' },
+    lastMergeSourceCommit: { commitId: 'abc123' },
+  };
+
+  test('maps the six fields and uses an organisation-level URL', async () => {
+    setMockFetch(body);
+    const pull = await getPullRequest(mockConfig(), 63104);
+    expect(pull).toEqual({
+      id: 63104,
+      status: 'active',
+      sourceRefName: 'refs/heads/feature/x',
+      targetRefName: 'refs/heads/main',
+      repositoryName: 'continia-banking',
+      headCommit: 'abc123',
+    });
+    expect(mockFn.mock.calls[0]![0]).toBe(
+      'https://dev.azure.com/my-org/_apis/git/pullrequests/63104?api-version=7.0',
+    );
+  });
+
+  test('a 401 rejects with status 401', async () => {
+    setMockFetch({ message: 'nope' }, 401, 'Unauthorized');
+    try {
+      await getPullRequest(mockConfig(), 1);
+      throw new Error('should have thrown');
+    } catch (err) {
+      expect((err as { status?: number }).status).toBe(401);
     }
   });
 });

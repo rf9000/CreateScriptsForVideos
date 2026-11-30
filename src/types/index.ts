@@ -92,6 +92,16 @@ export interface WorkItemRelation {
   attributes?: Record<string, unknown>;
 }
 
+/** The parts of an Azure DevOps pull request the pipeline needs. */
+export interface PullRequest {
+  id: number;
+  status: string;
+  sourceRefName: string;
+  targetRefName: string;
+  repositoryName: string;
+  headCommit: string;
+}
+
 /** Response shape when fetching a single work item. */
 export interface WorkItemResponse {
   id: number;
