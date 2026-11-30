@@ -134,6 +134,9 @@ describe('waitForRunning', () => {
       })),
       installAppById: mock(async () => ({ installed: true, alreadyPresent: false })),
       installDependencies: mock(async () => {}),
+      previewDependencies: mock(async () => []),
+      downloadSymbols: mock(async () => {}),
+      deployApp: mock(async () => []),
       listApps: mock(async () => []),
       getUsers: mock(async () => []),
     };
@@ -176,6 +179,87 @@ describe('installDependencies', () => {
     await createContiniaCli(testConfig(), exec).installDependencies('e1', 'banking-w1', '/repos/banking');
     expect(exec.mock.calls[0]![0]).toEqual(['continia', '--auth-method', 'api-token', 'deps', 'install', 'e1', 'banking-w1']);
     expect(exec.mock.calls[0]![3]).toBe('/repos/banking');
+  });
+});
+
+describe('building from source', () => {
+  const head = ['continia', '--auth-method', 'api-token'];
+
+  test('previewDependencies runs a dry run and returns the app names', async () => {
+    const exec = execReturning({ stdout: '{"skipped":[],"wouldInstall":["Base A","Base B",7]}' });
+    const names = await createContiniaCli(testConfig(), exec).previewDependencies('e1', 'banking-w1', '/repos/banking');
+    expect(names).toEqual(['Base A', 'Base B']);
+    expect(exec.mock.calls[0]![0]).toEqual([...head, 'deps', 'install', 'e1', 'banking-w1', '--dry-run', '--json']);
+    expect(exec.mock.calls[0]![3]).toBe('/repos/banking');
+  });
+
+  test('previewDependencies returns nothing when the dry run lists nothing', async () => {
+    const exec = execReturning({ stdout: '{"skipped":[]}' });
+    expect(await createContiniaCli(testConfig(), exec).previewDependencies('e1', 'a', '/r')).toEqual([]);
+  });
+
+  test('downloadSymbols runs deps download from the given folder', async () => {
+    const exec = execReturning({ stdout: '{}' });
+    await createContiniaCli(testConfig(), exec).downloadSymbols('e1', 'banking-w1', '/repos/banking');
+    expect(exec.mock.calls[0]![0]).toEqual([...head, 'deps', 'download', 'e1', 'banking-w1', '--json']);
+    expect(exec.mock.calls[0]![3]).toBe('/repos/banking');
+  });
+
+  test('deployApp passes the absolute app dir, the ruleset and the flags, never workspace-root or with-deps', async () => {
+    const exec = execReturning({ stdout: '[{"app":"A","compiled":true,"published":true}]' });
+    const rows = await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', {
+      cwd: '/wt', ruleset: '/wt/.cli-ruleset.json', unpublishDependents: true, timeoutMs: 1234,
+    });
+    expect(rows).toEqual([{ app: 'A', compiled: true, published: true }]);
+    const argv = exec.mock.calls[0]![0];
+    expect(argv).toEqual([
+      ...head, 'deploy', 'e1', '/wt/app', '--ruleset', '/wt/.cli-ruleset.json',
+      '--unpublish-dependents', '--allow-downgrade', '--json',
+    ]);
+    expect(argv).not.toContain('--workspace-root');
+    expect(argv).not.toContain('--with-deps');
+    expect(exec.mock.calls[0]![1]).toBe(1234);
+    expect(exec.mock.calls[0]![3]).toBe('/wt');
+  });
+
+  test('deployApp without options adds only the downgrade flag', async () => {
+    const exec = execReturning({ stdout: '[]' });
+    await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(exec.mock.calls[0]![0]).toEqual([...head, 'deploy', 'e1', '/wt/app', '--allow-downgrade', '--json']);
+  });
+
+  test('deployApp returns the rows of a failed deploy (exit 1 with a JSON array)', async () => {
+    const exec = execReturning({
+      exitCode: 1,
+      stdout: '[{"app":"A","compiled":false,"published":false,"code":"compile-failed","error":"AL0118"}]',
+    });
+    const rows = await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(rows).toEqual([{ app: 'A', compiled: false, published: false, code: 'compile-failed', error: 'AL0118' }]);
+  });
+
+  test('deployApp turns a single error object into one failed row', async () => {
+    const exec = execReturning({ exitCode: 1, stdout: '{"code":"symbol-fetch-failed","error":"x"}' });
+    const rows = await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(rows).toEqual([{ app: '/wt/app', compiled: false, published: false, code: 'symbol-fetch-failed', error: 'x' }]);
+  });
+
+  test('deployApp reads the nested run-level error shape too', async () => {
+    const exec = execReturning({ exitCode: 1, stdout: '{"success":false,"error":{"code":"no-app","message":"No app.json"}}' });
+    const rows = await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(rows).toEqual([{ app: '/wt/app', compiled: false, published: false, code: 'no-app', error: 'No app.json' }]);
+  });
+
+  test('deployApp throws when the exit is non-zero and stdout has no JSON', async () => {
+    const exec = execReturning({ exitCode: 1, stdout: 'boom', stderr: 'crashed' });
+    const err = await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' }).catch((e) => e);
+    expect(err).toBeInstanceOf(ContiniaCliError);
+    expect(String(err)).toContain('exited 1');
+    expect(String(err)).toContain('crashed');
+  });
+
+  test('deployApp throws when a zero exit has no usable JSON', async () => {
+    const exec = execReturning({ stdout: 'not json' });
+    await expect(createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' })).rejects.toThrow(ContiniaCliError);
   });
 });
 

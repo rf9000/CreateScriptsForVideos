@@ -60,6 +60,23 @@ export interface EnvProfile {
   isEnabled: boolean;
 }
 
+/** One app's row of `continia deploy --json`. `code` is the field to branch on; `error` is free prose. */
+export interface DeployAppResult {
+  app: string;
+  compiled: boolean;
+  published: boolean;
+  code?: string;
+  error?: string;
+}
+
+export interface DeployAppOptions {
+  cwd: string;
+  /** Absolute path of the rule set the app is compiled with. */
+  ruleset?: string;
+  unpublishDependents?: boolean;
+  timeoutMs?: number;
+}
+
 export interface ContiniaCli {
   listProfileVersions(): Promise<string[]>;
   listProfiles(bcVersion: string): Promise<EnvProfile[]>;
@@ -69,6 +86,15 @@ export interface ContiniaCli {
   installAppById(envId: string, appId: string): Promise<InstallResult>;
   /** Install an app's direct dependencies on the env; `appDir` is relative to `cwd`. */
   installDependencies(envId: string, appDir: string, cwd: string): Promise<void>;
+  /** Names of the apps `installDependencies` would install (dry run); `appDir` is relative to `cwd`. */
+  previewDependencies(envId: string, appDir: string, cwd: string): Promise<string[]>;
+  /** Download the symbol packages an app compiles against; `appDir` is relative to `cwd`. */
+  downloadSymbols(envId: string, appDir: string, cwd: string): Promise<void>;
+  /**
+   * Compile one app from source and publish it. A failed deploy is a result (rows with
+   * `compiled`/`published` false), not an error; only an exit without usable JSON throws.
+   */
+  deployApp(envId: string, appDirAbs: string, opts: DeployAppOptions): Promise<DeployAppResult[]>;
   listApps(envId: string): Promise<InstalledApp[]>;
   getUsers(envId: string): Promise<EnvUser[]>;
 }
@@ -124,6 +150,18 @@ function asObject(value: unknown): Json {
   throw new ContiniaCliError('expected a JSON object from continia');
 }
 
+function toDeployRow(row: Json): DeployAppResult {
+  const code = optionalString(row, ['code']);
+  const error = optionalString(row, ['error']);
+  return {
+    app: optionalString(row, ['app']) || '(unknown app)',
+    compiled: row['compiled'] === true,
+    published: row['published'] === true,
+    ...(code ? { code } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
 /** DemoPortal's catalogue sometimes times out on one app; a rerun skips the apps already installed. */
 const DEPS_ATTEMPTS = 3;
 const DEPS_RETRY_DELAY_MS = 15_000;
@@ -134,9 +172,8 @@ export function createContiniaCli(
   opts: { retryDelayMs?: number } = {},
 ): ContiniaCli {
   const retryDelayMs = opts.retryDelayMs ?? DEPS_RETRY_DELAY_MS;
-  /** Run one command. `secret` keeps stdout out of error messages (passwords). */
-  async function run(args: string[], opts: { json?: boolean; secret?: boolean; cwd?: string } = {}): Promise<unknown> {
-    const json = opts.json ?? true;
+  /** Spawn one command and hand back the raw result, whatever the exit code. */
+  async function spawnRaw(args: string[], json: boolean, cwd?: string, timeoutMs = COMMAND_TIMEOUT_MS): Promise<ExecResult> {
     const cmd = [
       config.continiaCliPath,
       // The method is pinned so a VS Code setting can't win. The token travels in the
@@ -145,11 +182,17 @@ export function createContiniaCli(
       ...args,
       ...(json ? ['--json'] : []),
     ];
-    const label = `continia ${args.join(' ')}`;
     const env = config.continiaAuthMethod === 'api-token'
       ? { ...process.env, CONTINIA_API_TOKEN: config.continiaApiToken }
       : process.env;
-    const result = await exec(cmd, COMMAND_TIMEOUT_MS, env, opts.cwd);
+    return exec(cmd, timeoutMs, env, cwd);
+  }
+
+  /** Run one command. `secret` keeps stdout out of error messages (passwords). */
+  async function run(args: string[], opts: { json?: boolean; secret?: boolean; cwd?: string } = {}): Promise<unknown> {
+    const json = opts.json ?? true;
+    const label = `continia ${args.join(' ')}`;
+    const result = await spawnRaw(args, json, opts.cwd);
     if (result.exitCode !== 0) {
       const detail = (result.stderr.trim() || (opts.secret ? '' : result.stdout.trim())).slice(0, 500);
       const hint = /\b401\b/.test(detail)
@@ -229,6 +272,59 @@ export function createContiniaCli(
           await Bun.sleep(retryDelayMs);
         }
       }
+    },
+
+    async previewDependencies(envId, appDir, cwd) {
+      const obj = asObject(await run(['deps', 'install', envId, appDir, '--dry-run'], { cwd }));
+      const would = obj['wouldInstall'];
+      return Array.isArray(would) ? would.filter((n): n is string => typeof n === 'string') : [];
+    },
+
+    async downloadSymbols(envId, appDir, cwd) {
+      await run(['deps', 'download', envId, appDir], { cwd });
+    },
+
+    async deployApp(envId, appDirAbs, opts) {
+      // Naming one absolute app dir scopes the run to that app. Never --workspace-root (the
+      // CLI joins the app path onto it) and never --with-deps (recompiles dependencies).
+      // --allow-downgrade lets a branch build replace a higher baseline version.
+      const args = [
+        'deploy', envId, appDirAbs,
+        ...(opts.ruleset ? ['--ruleset', opts.ruleset] : []),
+        ...(opts.unpublishDependents ? ['--unpublish-dependents'] : []),
+        '--allow-downgrade',
+      ];
+      const label = `continia ${args.join(' ')}`;
+      // The CLI exits 1 on a failed deploy but still writes the failure JSON to stdout.
+      const result = await spawnRaw(args, true, opts.cwd, opts.timeoutMs);
+      let raw: unknown;
+      try {
+        raw = JSON.parse(result.stdout);
+      } catch {
+        const detail = (result.stderr.trim() || result.stdout.trim()).slice(0, 500);
+        throw new ContiniaCliError(
+          result.exitCode !== 0
+            ? `${label} exited ${result.exitCode}: ${detail}`
+            : `${label} returned non-JSON output: ${result.stdout.slice(0, 200)}`,
+        );
+      }
+      if (Array.isArray(raw)) {
+        return raw.map((row) => toDeployRow(asObject(row)));
+      }
+      // A run that never reached the per-app loop emits one error object instead of an array.
+      const obj = asObject(raw);
+      const nested = obj['error'] && typeof obj['error'] === 'object' ? (obj['error'] as Json) : undefined;
+      const code = optionalString(nested ?? obj, ['code']);
+      const message = nested
+        ? optionalString(nested, ['message'])
+        : optionalString(obj, ['error', 'message']);
+      return [{
+        app: appDirAbs,
+        compiled: false,
+        published: false,
+        ...(code ? { code } : {}),
+        error: message || result.stderr.trim() || 'deploy failed without a message',
+      }];
     },
 
     async listApps(envId) {
