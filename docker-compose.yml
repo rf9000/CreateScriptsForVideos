@@ -16,6 +16,9 @@ services:
       PTE_OUTPUT_DIR: /app/output          # MUST be writable and NOT inside a product repo
       CONTINIA_ALC_PATH: /opt/al/bin/linux/alc
       LSP_PLUGIN_PATH: /opt/al-lsp-plugin
+      # Dashboard sign-in (CONTINIA_AUTH_METHOD=azure-ad): the monitor's compose override sets
+      # CONTROL_PORT=8080 and joins this service to its internal agent-control network.
+      # The control API has no authentication: never publish its port.
     volumes:
       # Claude auth comes from ANTHROPIC_API_KEY in .env.create-scripts (API billing);
       # no host ~/.claude OAuth mount needed.

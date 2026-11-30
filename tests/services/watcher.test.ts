@@ -1,7 +1,8 @@
 import { describe, test, expect, mock } from 'bun:test';
 import { testProducts } from '../helpers/products.ts';
 import type { AppConfig, WorkItemResponse } from '../../src/types/index.ts';
-import { runPollCycle } from '../../src/services/watcher.ts';
+import { runPollCycle, sleep } from '../../src/services/watcher.ts';
+import type { DemoPortalSession } from '../../src/services/demoportal-auth.ts';
 import type { WatcherDeps } from '../../src/services/watcher.ts';
 
 function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -190,5 +191,83 @@ describe('runPollCycle', () => {
     };
     await runPollCycle(mockConfig({ watchConcurrency: 1 }), deps);
     expect(maxActive).toBe(1);
+  });
+});
+
+/** A DemoPortal session whose `ensure` answers `usable`; counts the calls. */
+function fakeSession(usable: boolean | Error) {
+  const calls = { peek: 0, ensure: 0 };
+  const session: DemoPortalSession = {
+    status: () => ({ needed: usable !== true, reason: null, checkedAt: null, login: null }),
+    peek: async () => { calls.peek++; },
+    ensure: async () => {
+      calls.ensure++;
+      if (usable instanceof Error) throw usable;
+      return usable;
+    },
+    startLogin: async () => session.status(),
+  };
+  return { session, calls };
+}
+
+describe('runPollCycle with a DemoPortal session', () => {
+  test('holds every item while a sign-in is needed: none is processed, so no tag is removed', async () => {
+    const { session, calls } = fakeSession(false);
+    const deps = makeDeps({
+      fetchItems: mock(() => Promise.resolve([mockWorkItem({ id: 1 }), mockWorkItem({ id: 2 })])),
+      demoPortal: session,
+    });
+
+    const result = await runPollCycle(mockConfig(), deps);
+
+    expect(deps.processItem).toHaveBeenCalledTimes(0);
+    expect(result).toEqual({ processed: 0, errors: 0, costUsd: 0 });
+    expect(calls.ensure).toBe(1);
+  });
+
+  test('processes the items when the session is usable', async () => {
+    const { session } = fakeSession(true);
+    const deps = makeDeps({ fetchItems: mock(() => Promise.resolve([mockWorkItem({ id: 1 })])), demoPortal: session });
+
+    const result = await runPollCycle(mockConfig(), deps);
+
+    expect(deps.processItem).toHaveBeenCalledTimes(1);
+    expect(result.processed).toBe(1);
+  });
+
+  test('a sign-in check that throws does not hold work back', async () => {
+    const { session } = fakeSession(new Error('continia not found'));
+    const deps = makeDeps({ fetchItems: mock(() => Promise.resolve([mockWorkItem({ id: 1 })])), demoPortal: session });
+
+    await runPollCycle(mockConfig(), deps);
+
+    expect(deps.processItem).toHaveBeenCalledTimes(1);
+  });
+
+  test('with nothing to do it only reads the cached session, so the dashboard shows a needed sign-in early', async () => {
+    const { session, calls } = fakeSession(false);
+
+    await runPollCycle(mockConfig(), makeDeps({ demoPortal: session }));
+
+    expect(calls).toEqual({ peek: 1, ensure: 0 });
+  });
+
+  test('still prunes old outputs while items wait for a sign-in', async () => {
+    const { session } = fakeSession(false);
+    const deps = makeDeps({ fetchItems: mock(() => Promise.resolve([mockWorkItem({ id: 1 })])), demoPortal: session });
+
+    await runPollCycle(mockConfig({ outputRetentionDays: 14 }), deps);
+
+    expect(deps.pruneOutputs).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('sleep', () => {
+  test('ends early when woken (a sign-in completed)', async () => {
+    const wake = { pending: false };
+    const started = Date.now();
+    setTimeout(() => { wake.pending = true; }, 100);
+    await sleep(60_000, { aborted: false }, wake);
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });
