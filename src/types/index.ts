@@ -140,6 +140,8 @@ export interface LedgerRecord {
   mode: ItemMode;
   /** Key of the item's product profile. Absent when no product matched, and in older lines. */
   product?: string;
+  /** `pr:<id>@<8 chars of the commit>` when the demo was built from a pull request. Absent for main. */
+  sourceRef?: string;
   /** The work item's spend so far: this run plus every earlier run on it. */
   costUsd: number;
   /** This run's spend alone. */

@@ -66,6 +66,7 @@ function makeDeps(overrides: Partial<WatcherDeps> = {}): WatcherDeps {
     fetchItems: mock(() => Promise.resolve([])),
     processItem: mock(() => Promise.resolve({ itemId: 0, processed: true })),
     pruneOutputs: mock(() => 0),
+    sweepSources: mock(() => Promise.resolve()),
     ...overrides,
   };
 }
@@ -126,6 +127,34 @@ describe('runPollCycle', () => {
     expect(result).toEqual({ processed: 0, errors: 1, costUsd: 0 });
   });
 
+  test('sweeps left-over checkouts once per cycle, before any item, with none running', async () => {
+    const order: string[] = [];
+    const deps = makeDeps({
+      fetchItems: mock(() => Promise.resolve([mockWorkItem({ id: 7 })])),
+      processItem: mock(async () => { order.push('process'); return { itemId: 7, processed: true }; }),
+      sweepSources: mock(async () => { order.push('sweep'); }),
+    });
+    const config = mockConfig();
+
+    await runPollCycle(config, deps);
+
+    expect(deps.sweepSources).toHaveBeenCalledTimes(1);
+    expect(deps.sweepSources).toHaveBeenCalledWith(config, []);
+    expect(order).toEqual(['sweep', 'process']);
+  });
+
+  test('a rejected sweep is logged and does not stop the cycle', async () => {
+    const deps = makeDeps({
+      fetchItems: mock(() => Promise.resolve([mockWorkItem({ id: 8 })])),
+      processItem: mock(() => Promise.resolve({ itemId: 8, processed: true })),
+      sweepSources: mock(() => Promise.reject(new Error('git exploded'))),
+    });
+
+    const result = await runPollCycle(mockConfig(), deps);
+
+    expect(result).toEqual({ processed: 1, errors: 0, costUsd: 0 });
+  });
+
   test('prunes outputs once per cycle when retention is enabled', async () => {
     const deps = makeDeps();
 
@@ -170,6 +199,7 @@ describe('runPollCycle', () => {
         return { itemId: item.id, processed: true, costUsd: 1 };
       },
       pruneOutputs: () => 0,
+      sweepSources: async () => {},
     };
     const result = await runPollCycle(mockConfig({ watchConcurrency: 2 }), deps);
     expect(result.processed).toBe(4);
@@ -191,6 +221,7 @@ describe('runPollCycle', () => {
         return { itemId: item.id, processed: true };
       },
       pruneOutputs: () => 0,
+      sweepSources: async () => {},
     };
     await runPollCycle(mockConfig({ watchConcurrency: 1 }), deps);
     expect(maxActive).toBe(1);

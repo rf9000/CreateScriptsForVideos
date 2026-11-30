@@ -35,5 +35,7 @@ describe('briefWorkItem', () => {
     expect(item.fields['System.Description']).toBe('D');
     expect(item.fields['System.WorkItemType']).toBe('Brief');
     expect(item.fields['System.Tags']).toBe('');
+    // Links are known to be empty, so the processor never fetches the item from Azure DevOps.
+    expect(item.relations).toEqual([]);
   });
 });

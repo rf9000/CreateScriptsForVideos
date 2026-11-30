@@ -31,6 +31,8 @@ export function briefWorkItem(brief: Brief): WorkItemResponse {
     id: brief.id,
     rev: 0,
     url: '',
+    // No links, stated rather than unknown: the processor then never fetches the item from Azure DevOps.
+    relations: [],
     fields: {
       'System.Title': brief.title,
       'System.Description': brief.description,

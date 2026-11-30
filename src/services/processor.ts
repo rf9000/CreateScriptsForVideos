@@ -22,6 +22,9 @@ import { existsSync } from 'fs';
 import { productByKey } from '../products/profile.ts';
 import type { ProductProfile } from '../products/profile.ts';
 import { selectProduct } from '../products/select.ts';
+import { selectSource, SourceError } from './source-ref.ts';
+import type { PrSource, SourceSelection } from './source-ref.ts';
+import type { WorkItemRelation } from '../types/index.ts';
 
 export interface ProcessorDeps {
   fetchComments: (config: AppConfig, workItemId: number) => Promise<string[]>;
@@ -55,11 +58,19 @@ export interface ProcessorDeps {
   /** Show the item's current stage on the dashboard; a null phase takes it off. */
   trackJob: (
     config: AppConfig,
-    item: { itemId: number; title: string; mode: ItemMode; product?: string },
+    item: { itemId: number; title: string; mode: ItemMode; product?: string; sourceRef?: string },
     phase: JobPhase | null,
   ) => void;
   /** Whether a product's repo clone is on this machine. */
   repoExists: (path: string) => boolean;
+  /** Reads one work item with its relations; the watcher's batch has none. */
+  fetchItem: (config: AppConfig, workItemId: number) => Promise<WorkItemResponse>;
+  /** Picks the pull request the demo is built from, if any. */
+  selectSource: (
+    config: AppConfig,
+    product: ProductProfile,
+    relations: WorkItemRelation[] | undefined,
+  ) => Promise<SourceSelection>;
 }
 
 export const defaultProcessorDeps: ProcessorDeps = {
@@ -76,9 +87,11 @@ export const defaultProcessorDeps: ProcessorDeps = {
   recordRun: (config, run) => appendRun(config.costLogPath, run),
   fetchUpdates: sdk.getWorkItemUpdates,
   repoExists: existsSync,
+  fetchItem: sdk.getWorkItem,
+  selectSource: (config, product, relations) => selectSource(config, product, relations),
   trackJob: (config, item, phase) => {
     const board = jobBoard(config.jobsPath);
-    if (phase) board.enter(item.itemId, item.title, item.mode, phase, item.product);
+    if (phase) board.enter(item.itemId, item.title, item.mode, phase, item.product, item.sourceRef);
     else board.finish(item.itemId);
   },
 };
@@ -140,12 +153,35 @@ const botFooter =`<p><em>Posted automatically by the create-scripts pipeline</em
 /** ADO's default work-item attachment size limit. */
 const MAX_ATTACHMENT_BYTES = 130 * 1024 * 1024;
 
-function buildEnvComment(result: ScriptResult, fileName: string, videoNote = ''): string {
+/** Short form of a source for the ledger and the jobs board: `pr:<id>@<8 chars>`. */
+function sourceRef(source: PrSource): string {
+  return `pr:${source.prId}@${source.headCommit.slice(0, 8)}`;
+}
+
+/** The lines that follow a comment's first line: which PR the demo was built from, then the notes. */
+function sourceLines(source: PrSource | undefined, notes: string[]): string[] {
+  const lines: string[] = [];
+  if (source) {
+    lines.push(
+      `<p>Built from PR ${source.prId} (${escapeHtml(source.sourceBranch)}, commit ${escapeHtml(source.headCommit.slice(0, 8))}).</p>`,
+    );
+  }
+  for (const note of notes) lines.push(`<p>${escapeHtml(note)}</p>`);
+  return lines;
+}
+
+function buildEnvComment(
+  result: ScriptResult,
+  fileName: string,
+  videoNote = '',
+  extra: string[] = [],
+): string {
   const env = result.env;
   const feature = escapeHtml(result.feature ?? 'this feature');
   const url = env?.url ?? '';
   const lines = [
     `<p>Recording environment ready for <strong>${feature}</strong>.</p>`,
+    ...extra,
     '<ul>',
     `<li><strong>Environment:</strong> ${escapeHtml(env?.name ?? '(unknown)')} (${escapeHtml(env?.id ?? '?')})</li>`,
     `<li><strong>URL:</strong> ${url ? `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>` : '(unknown)'}</li>`,
@@ -172,9 +208,10 @@ function buildEnvComment(result: ScriptResult, fileName: string, videoNote = '')
   return lines.join('\n');
 }
 
-function buildFailureComment(result: ScriptResult): string {
+function buildFailureComment(result: ScriptResult, extra: string[] = []): string {
   const lines = [
     '<p>Script generation failed for this work item:</p>',
+    ...extra,
     `<blockquote>${escapeHtml(result.errorMessage ?? 'unknown error')}</blockquote>`,
   ];
   if (result.env) {
@@ -204,6 +241,12 @@ interface RunTrack {
    */
   attempted: boolean;
   result?: ScriptResult;
+  /** The pull request the demo is built from; undefined means main. */
+  source?: PrSource;
+  /** Lines about PRs that were not used, for the comment. */
+  notes: string[];
+  /** The dashboard job; gains its sourceRef once the source is selected. */
+  job: { sourceRef?: string };
   /** Moves the item's stage chip on the dashboard. */
   enter: (phase: JobPhase) => void;
 }
@@ -232,11 +275,13 @@ export async function processItem(
     product = selectProduct(config.products, areaPath);
   }
   // Dry runs write nothing, so they show no stages either.
-  const job = { itemId: item.id, title, mode, ...(product ? { product: product.key } : {}) };
+  const job: { itemId: number; title: string; mode: ItemMode; product?: string; sourceRef?: string } = {
+    itemId: item.id, title, mode, ...(product ? { product: product.key } : {}),
+  };
   const enter = (phase: JobPhase) => {
     if (!config.dryRun) deps.trackJob(config, job, phase);
   };
-  const track: RunTrack = { attempted: false, enter };
+  const track: RunTrack = { attempted: false, notes: [], job, enter };
   let outcome: ItemProcessResult;
   try {
     outcome = await runItem(config, item, deps, options, title, mode, track, areaPath, product);
@@ -268,6 +313,7 @@ function safeRecordRun(
   triggeredBy: string,
   product: string | undefined,
 ): void {
+  const source = track.result?.source;
   const video = track.result?.video;
   const reason = outcome.error
     ? summarizeError(outcome.error)
@@ -282,6 +328,7 @@ function safeRecordRun(
       outcome: outcome.processed ? 'completed' : 'failed',
       mode,
       ...(product ? { product } : {}),
+      ...(source ? { sourceRef: sourceRef(source) } : {}),
       runCostUsd: outcome.costUsd ?? 0,
       stages: track.result?.stages ?? [],
       triggeredBy,
@@ -306,6 +353,7 @@ async function runItem(
 ): Promise<ItemProcessResult> {
   log(`Processing item #${item.id}: ${title}`);
   let result: ScriptResult | undefined;
+  const extra = () => sourceLines(result?.source ?? track.source, track.notes);
 
   try {
     // An item no product can serve is a finished attempt: say why and drop the tag,
@@ -320,6 +368,26 @@ async function runItem(
       return { itemId: item.id, processed: false, error: problem };
     }
 
+    // The watcher's batch has no relations; a local brief states its (empty) links and skips this.
+    let relations = item.relations;
+    if (relations === undefined) relations = (await deps.fetchItem(config, item.id)).relations;
+    let selection: SourceSelection;
+    try {
+      selection = await deps.selectSource(config, product!, relations);
+    } catch (err) {
+      if (!(err instanceof SourceError)) throw err;
+      // Like an item no product can serve: a finished attempt, or it would fail again every cycle.
+      track.attempted = true;
+      log(`  Item #${item.id}: ${err.message}`);
+      if (!config.dryRun) {
+        await deps.addComment(config, item.id, buildFailureComment({ status: 'failed', errorMessage: err.message }));
+      }
+      return { itemId: item.id, processed: false, error: err.message };
+    }
+    track.source = selection.source;
+    track.notes = selection.notes;
+    if (selection.source) track.job.sourceRef = sourceRef(selection.source);
+
     const { comments, feedback } = splitComments(await deps.fetchComments(config, item.id));
 
     const context: WorkItemContext = {
@@ -330,6 +398,7 @@ async function runItem(
       comments,
       ...(feedback.length > 0 ? { feedback } : {}),
       ...(product ? { productKey: product.key } : {}),
+      ...(selection.source ? { source: selection.source } : {}),
     };
 
     log(`  Item #${item.id}: Running pipeline...`);
@@ -349,7 +418,7 @@ async function runItem(
     }
 
     if (result.status !== 'success') {
-      await deps.addComment(config, item.id, buildFailureComment(result));
+      await deps.addComment(config, item.id, buildFailureComment(result, extra()));
       log(`  Item #${item.id}: Failed — ${result.errorMessage}`);
       return { itemId: item.id, processed: false, error: result.errorMessage, costUsd };
     }
@@ -389,7 +458,7 @@ async function runItem(
     } else if (result.video && !result.video.ok) {
       videoNote = `<p><strong>No video was attached:</strong> ${escapeHtml(result.video.error ?? 'unknown error')}</p>`;
     }
-    await deps.addComment(config, item.id, buildEnvComment(result, fileName, videoNote));
+    await deps.addComment(config, item.id, buildEnvComment(result, fileName, videoNote, extra()));
 
     log(`  Item #${item.id}: Script attached and environment details posted`);
     return { itemId: item.id, processed: true, costUsd };
@@ -411,7 +480,7 @@ async function runItem(
             status: 'failed',
             errorMessage: String(err),
             ...(result?.env ? { env: result.env } : {}),
-          }),
+          }, extra()),
         );
       } catch {
         // ignore — the finally still removes the tag

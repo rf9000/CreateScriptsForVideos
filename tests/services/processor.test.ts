@@ -3,6 +3,8 @@ import { testProducts } from '../helpers/products.ts';
 import type { AppConfig, WorkItemResponse, ScriptResult, WorkItemUpdate } from '../../src/types/index.ts';
 import { processItem, isBotComment, BOT_COMMENT_MARKER } from '../../src/services/processor.ts';
 import type { ProcessorDeps } from '../../src/services/processor.ts';
+import { SourceError } from '../../src/services/source-ref.ts';
+import type { PrSource } from '../../src/services/source-ref.ts';
 
 function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -92,6 +94,8 @@ function makeDeps(overrides: Partial<ProcessorDeps> = {}): ProcessorDeps {
     fetchUpdates: mock(async () => []),
     trackJob: mock(() => {}),
     repoExists: mock(() => true),
+    fetchItem: mock(async () => mockWorkItem({ relations: [] })),
+    selectSource: mock(async () => ({ notes: [] })),
     ...overrides,
   };
 }
@@ -708,5 +712,144 @@ describe('processItem — product selection', () => {
     expect(deps.removeTag).not.toHaveBeenCalled();
     expect(deps.recordRun).not.toHaveBeenCalled();
     expect(deps.runPipeline).not.toHaveBeenCalled();
+  });
+});
+
+describe('processItem — pull request source', () => {
+  const calls = (fn: unknown) => (fn as ReturnType<typeof mock>).mock.calls;
+  const pr: PrSource = {
+    prId: 63104,
+    sourceBranch: 'Userstory/RF/BankCodeLookup',
+    targetBranch: 'main',
+    headCommit: '1a2b3c4d5e6f7a8b',
+  };
+  const relations = [{ rel: 'ArtifactLink', url: 'vstfs:///Git/PullRequestId/x%2Fy%2F63104', attributes: { name: 'Pull Request' } }];
+  const note = 'Other open PRs on this item were not used: 63000.';
+  const prDeps = (overrides: Partial<ProcessorDeps> = {}) =>
+    makeDeps({
+      selectSource: mock(async () => ({ source: pr, notes: [note] })),
+      runPipeline: mock(async (): Promise<ScriptResult> => ({ ...successResult, source: pr })),
+      ...overrides,
+    });
+
+  test('an item without relations is fetched once and its relations are used', async () => {
+    const fetched = mockWorkItem({ relations });
+    const deps = makeDeps({ fetchItem: mock(async () => fetched) });
+    await processItem(mockConfig(), mockWorkItem(), deps);
+    expect(deps.fetchItem).toHaveBeenCalledTimes(1);
+    expect(calls(deps.fetchItem)[0]![1]).toBe(42);
+    expect(calls(deps.selectSource)[0]![2]).toBe(relations);
+  });
+
+  test('an item with relations is not fetched again', async () => {
+    const deps = makeDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect(deps.fetchItem).not.toHaveBeenCalled();
+    expect(calls(deps.selectSource)[0]![2]).toBe(relations);
+  });
+
+  test('passes the source to the pipeline', async () => {
+    const deps = prDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect((calls(deps.runPipeline)[0]![1] as { source?: PrSource }).source).toEqual(pr);
+  });
+
+  test('a SourceError is a finished attempt with no pipeline run', async () => {
+    const deps = makeDeps({
+      selectSource: mock(async () => { throw new SourceError('could not read PR 63104 (HTTP 403): AZURE_DEVOPS_PAT needs the Code (Read) scope'); }),
+    });
+    const result = await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect(result.processed).toBe(false);
+    expect(result.error).toContain('could not read PR 63104');
+    expect(deps.runPipeline).not.toHaveBeenCalled();
+    expect(deps.fetchComments).not.toHaveBeenCalled();
+    expect(String(calls(deps.addComment)[0]![2])).toContain('could not read PR 63104 (HTTP 403)');
+    expect(deps.removeTag).toHaveBeenCalledTimes(1);
+    expect(calls(deps.recordRun)[0]![1]).toMatchObject({ outcome: 'failed', runCostUsd: 0, product: 'banking' });
+  });
+
+  test('a SourceError on a dry run posts nothing', async () => {
+    const deps = makeDeps({ selectSource: mock(async () => { throw new SourceError('nope'); }) });
+    const result = await processItem(mockConfig({ dryRun: true }), mockWorkItem({ relations }), deps);
+    expect(result.processed).toBe(false);
+    expect(deps.addComment).not.toHaveBeenCalled();
+    expect(deps.removeTag).not.toHaveBeenCalled();
+    expect(deps.recordRun).not.toHaveBeenCalled();
+  });
+
+  test('a failing fetchItem keeps the tag and records nothing', async () => {
+    const deps = makeDeps({ fetchItem: mock(async () => { throw new Error('ADO 503'); }) });
+    const result = await processItem(mockConfig(), mockWorkItem(), deps);
+    expect(result.processed).toBe(false);
+    expect(deps.removeTag).not.toHaveBeenCalled();
+    expect(deps.recordRun).not.toHaveBeenCalled();
+  });
+
+  test('the success comment names the PR and carries the notes right after the first line', async () => {
+    const deps = prDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    const lines = String(calls(deps.addComment)[0]![2]).split('\n');
+    expect(lines[0]).toStartWith('<p>Recording environment ready for');
+    expect(lines[1]).toContain('Built from PR 63104 (Userstory/RF/BankCodeLookup, commit 1a2b3c4d).');
+    expect(lines[2]).toContain(note);
+    expect(lines[3]).toBe('<ul>');
+  });
+
+  test('the failure comment names the PR and carries the notes right after the first line', async () => {
+    const deps = prDeps({
+      runPipeline: mock(async (): Promise<ScriptResult> => ({ status: 'failed', errorMessage: 'deploy broke', source: pr })),
+    });
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    const lines = String(calls(deps.addComment)[0]![2]).split('\n');
+    expect(lines[0]).toBe('<p>Script generation failed for this work item:</p>');
+    expect(lines[1]).toContain('Built from PR 63104 (Userstory/RF/BankCodeLookup, commit 1a2b3c4d).');
+    expect(lines[2]).toContain(note);
+    expect(lines[3]).toContain('<blockquote>');
+  });
+
+  test('notes alone are added when there is no source', async () => {
+    const deps = makeDeps({ selectSource: mock(async () => ({ notes: ['PR 5 targets develop and was not used.'] })) });
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    const comment = String(calls(deps.addComment)[0]![2]);
+    expect(comment).not.toContain('Built from PR');
+    expect(comment.split('\n')[1]).toContain('PR 5 targets develop and was not used.');
+  });
+
+  test('the comment for main with no notes is byte-identical to today', async () => {
+    const deps = makeDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    const comment = String(calls(deps.addComment)[0]![2]);
+    expect(comment).toBe([
+      '<p>Recording environment ready for <strong>Merge Rules</strong>.</p>',
+      '<ul>',
+      '<li><strong>Environment:</strong> Demo Env (env-1)</li>',
+      '<li><strong>URL:</strong> <a href="https://env.example.com">https://env.example.com</a></li>',
+      '<li><strong>Username:</strong> admin</li>',
+      '<li><strong>Password:</strong> p@ssw0rd</li>',
+      '</ul>',
+      '<p>The recording script is attached to this work item as <code>recording-script-42.md</code>.</p>',
+      '<p><strong>Not what you expected?</strong> Add a comment that says what to change (the flow to show, the demo data you want), then re-add the tag. The next run revises this version and treats your comment as the top priority.</p>',
+      `<p><em>Posted automatically by the create-scripts pipeline</em> <code>${BOT_COMMENT_MARKER}</code></p>`,
+    ].join('\n'));
+  });
+
+  test('the ledger line carries sourceRef for a PR run and none for main', async () => {
+    const withPr = prDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), withPr);
+    expect(calls(withPr.recordRun)[0]![1]).toMatchObject({ sourceRef: 'pr:63104@1a2b3c4d' });
+
+    const onMain = makeDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), onMain);
+    expect(calls(onMain.recordRun)[0]![1]).not.toHaveProperty('sourceRef');
+  });
+
+  test('the tracked job carries sourceRef for a PR item and none for main', async () => {
+    const withPr = prDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), withPr);
+    expect(calls(withPr.trackJob)[0]![1]).toMatchObject({ sourceRef: 'pr:63104@1a2b3c4d' });
+
+    const onMain = makeDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), onMain);
+    expect(calls(onMain.trackJob)[0]![1]).not.toHaveProperty('sourceRef');
   });
 });

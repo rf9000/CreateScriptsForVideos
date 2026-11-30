@@ -10,6 +10,7 @@ import { isAbsolute, resolve } from 'path';
 import { DemoPortalAuth } from './demoportal-auth.ts';
 import type { DemoPortalSession } from './demoportal-auth.ts';
 import { runProcess } from './process-runner.ts';
+import { createProductSource } from './product-source.ts';
 import { createControlHandler, startControlServer } from '../server/control.ts';
 
 export interface WatcherDeps {
@@ -20,6 +21,8 @@ export interface WatcherDeps {
   ) => Promise<ItemProcessResult>;
   /** Delete aged per-item output folders. Returns the count pruned. */
   pruneOutputs: (config: AppConfig) => number;
+  /** Remove checkouts of pull request branches that no running item owns. */
+  sweepSources: (config: AppConfig, runningItemIds: number[]) => Promise<void>;
   /** DemoPortal's Azure AD session; absent with an API token. Items wait while it needs a sign-in. */
   demoPortal?: DemoPortalSession;
 }
@@ -32,6 +35,7 @@ const defaultDeps: WatcherDeps = {
   fetchItems: defaultFetchItems,
   processItem: proc.processItem,
   pruneOutputs: pruner.pruneOldOutputs,
+  sweepSources: (config, runningItemIds) => createProductSource(config).sweep(config.products, runningItemIds),
 };
 
 function log(message: string): void {
@@ -51,6 +55,13 @@ export async function runPollCycle(
   let totalProcessed = 0;
   let totalErrors = 0;
   let totalCostUsd = 0;
+
+  // Nothing is in checkout between cycles, so no item is running. Housekeeping: a failure never stops the cycle.
+  try {
+    await deps.sweepSources(config, []);
+  } catch (err) {
+    log(`  Source sweep failed: ${message(err)}`);
+  }
 
   log('Polling for tagged items...');
   const items = await deps.fetchItems(config);
