@@ -1,0 +1,244 @@
+import { describe, expect, test } from 'bun:test';
+import { resolve } from 'node:path';
+import { createProductSource, mirrorPath, workPath } from '../../src/services/product-source.ts';
+import type { SourceIo } from '../../src/services/product-source.ts';
+import type { Env, ProcessResult, RunProcess } from '../../src/services/process-runner.ts';
+import type { PrSource } from '../../src/services/source-ref.ts';
+import { testConfig } from '../helpers/config.ts';
+import { testProducts } from '../helpers/products.ts';
+
+const config = testConfig({ stateDir: 'state' });
+const product = { ...testProducts().find((p) => p.adoRepository)!, adoRepository: 'Continia Banking', worktreeOverlay: undefined };
+const source: PrSource = { prId: 63200, sourceBranch: 'Userstory/RF/Bank Code#1', targetBranch: 'main', headCommit: 'abcdef1234567890' };
+const mirror = mirrorPath(config, product);
+const ok: ProcessResult = { exitCode: 0, stdout: '', stderr: '' };
+
+interface Call { cmd: string[]; cwd: string; env?: Env }
+
+function fakeRun(handler: (cmd: string[]) => Partial<ProcessResult> | Promise<Partial<ProcessResult>> = () => ({})) {
+  const calls: Call[] = [];
+  const run: RunProcess = async (cmd, cwd, env) => {
+    calls.push({ cmd, cwd, env });
+    return { ...ok, ...(await handler(cmd)) };
+  };
+  return { run, calls };
+}
+
+function fakeIo(initial: { files?: Record<string, string>; dirs?: string[]; listing?: Record<string, string[]> } = {}) {
+  const files = new Map(Object.entries(initial.files ?? {}).map(([k, v]) => [resolve(k), v]));
+  const dirs = new Set((initial.dirs ?? []).map((d) => resolve(d)));
+  const removed: string[] = [];
+  const copied: Array<[string, string]> = [];
+  const io: SourceIo = {
+    exists: async (p) => files.has(resolve(p)) || dirs.has(resolve(p)),
+    mkdir: async (p) => { dirs.add(resolve(p)); },
+    removeDir: async (p) => { removed.push(resolve(p)); dirs.delete(resolve(p)); },
+    listDir: async (p) => [...dirs].filter((d) => resolve(d, '..') === resolve(p)).map((d) => d.split(/[\\/]/).pop()!),
+    listFiles: async (p) => initial.listing?.[p] ?? [],
+    copyFile: async (from, to) => { copied.push([from, to]); files.set(resolve(to), ''); },
+    readText: async (p) => files.get(resolve(p)),
+    writeText: async (p, t) => { files.set(resolve(p), t); },
+  };
+  return { io, files, dirs, removed, copied };
+}
+
+const base64 = Buffer.from(`:${config.pat}`).toString('base64');
+const fixedNow = new Date('2026-11-30T12:00:00Z');
+const daysAgo = (n: number) => new Date(fixedNow.getTime() - n * 86_400_000).toISOString();
+
+describe('product source', () => {
+  test('paths', () => {
+    expect(mirrorPath(config, product)).toBe(resolve('state', 'repos', `${product.repoDir}.git`));
+    expect(workPath(config, 7)).toBe(resolve('state', 'work', '7', 'repo'));
+  });
+
+  test('first checkout clones with the encoded URL, a second one does not', async () => {
+    const fs = fakeIo();
+    const { run, calls } = fakeRun((cmd) => {
+      if (cmd[1] === 'clone') fs.dirs.add(mirror);
+      return {};
+    });
+    const src = createProductSource(config, run, fs.io, () => fixedNow);
+    await src.checkout(product, 1, source);
+    const clones = calls.filter((c) => c.cmd[1] === 'clone');
+    expect(clones).toHaveLength(1);
+    expect(clones[0]!.cmd).toEqual([
+      'git', 'clone', '--bare', '--no-tags', 'https://dev.azure.com/my-org/my-project/_git/Continia%20Banking', mirror,
+    ]);
+    await src.checkout(product, 2, source);
+    expect(calls.filter((c) => c.cmd[1] === 'clone')).toHaveLength(1);
+  });
+
+  test('fetch and worktree add argv; the branch is one argv element', async () => {
+    const { run, calls } = fakeRun();
+    const { io } = fakeIo({ dirs: [mirror] });
+    const path = await createProductSource(config, run, io).checkout(product, 5, source);
+    expect(path).toBe(workPath(config, 5));
+    const fetch = calls.find((c) => c.cmd[1] === 'fetch')!;
+    expect(fetch.cwd).toBe(mirror);
+    expect(fetch.cmd).toEqual([
+      'git', 'fetch', '--no-tags', 'origin',
+      '+refs/heads/Userstory/RF/Bank Code#1:refs/demo/5/head',
+      '+refs/heads/main:refs/demo/5/base',
+    ]);
+    const add = calls.find((c) => c.cmd[1] === 'worktree' && c.cmd[2] === 'add')!;
+    expect(add.cmd).toEqual(['git', 'worktree', 'add', '--detach', workPath(config, 5), source.headCommit]);
+    const removeIdx = calls.findIndex((c) => c.cmd[2] === 'remove');
+    expect(removeIdx).toBeGreaterThan(-1);
+    expect(removeIdx).toBeLessThan(calls.indexOf(add));
+    expect(calls.find((c) => c.cmd[2] === 'remove')!.cmd).toEqual(['git', 'worktree', 'remove', '--force', '--force', workPath(config, 5)]);
+  });
+
+  test('the PAT is only in the environment, as the extraheader', async () => {
+    const { run, calls } = fakeRun();
+    const { io } = fakeIo();
+    await createProductSource(config, run, io).checkout(product, 1, source);
+    for (const call of calls) {
+      const text = call.cmd.join(' ');
+      expect(text).not.toContain(config.pat);
+      expect(text).not.toContain(base64);
+      expect(call.env?.GIT_CONFIG_COUNT).toBe('1');
+      expect(call.env?.GIT_CONFIG_KEY_0).toBe('http.extraheader');
+      expect(call.env?.GIT_CONFIG_VALUE_0).toBe(`Authorization: Basic ${base64}`);
+    }
+  });
+
+  test('a failing git call throws the last stderr line without the Authorization value', async () => {
+    const { run } = fakeRun((cmd) =>
+      cmd[1] === 'fetch'
+        ? { exitCode: 128, stderr: `warn\nfatal: bad Authorization: Basic ${base64} rejected\n` }
+        : {},
+    );
+    const { io } = fakeIo({ dirs: [mirror] });
+    const error = await createProductSource(config, run, io).checkout(product, 1, source).catch((e: Error) => e);
+    expect((error as Error).message).toContain('fatal: bad');
+    expect((error as Error).message).not.toContain(base64);
+    expect((error as Error).message).not.toContain('warn');
+  });
+
+  test('a head commit that is no longer an ancestor fails', async () => {
+    const { run, calls } = fakeRun((cmd) => (cmd[2] === '--is-ancestor' ? { exitCode: 1 } : {}));
+    const { io } = fakeIo({ dirs: [mirror] });
+    await expect(createProductSource(config, run, io).checkout(product, 1, source)).rejects.toThrow(
+      'PR 63200 head abcdef12 is no longer on Userstory/RF/Bank Code#1; re-add the tag to use the new commit',
+    );
+    expect(calls.some((c) => c.cmd[2] === 'add')).toBe(false);
+  });
+
+  test('overlay is copied without overwriting; a missing folder fails', async () => {
+    const overlayProduct = { ...product, worktreeOverlay: 'overlay' };
+    const overlayDir = resolve('overlay');
+    const worktree = workPath(config, 3);
+    const { run } = fakeRun();
+    const fs = fakeIo({
+      dirs: [mirror, overlayDir],
+      files: { [resolve(worktree, 'keep.json')]: 'tracked' },
+      listing: { [overlayDir]: ['keep.json', 'sub/new.json'] },
+    });
+    await createProductSource(config, run, fs.io).checkout(overlayProduct, 3, source);
+    expect(fs.copied).toEqual([[resolve(overlayDir, 'sub/new.json'), resolve(worktree, 'sub/new.json')]]);
+
+    const missing = fakeIo({ dirs: [mirror] });
+    await expect(createProductSource(config, run, missing.io).checkout(overlayProduct, 3, source)).rejects.toThrow(
+      `worktree overlay not found: ${overlayDir}`,
+    );
+  });
+
+  test('changedFiles returns the diff lines without empty ones', async () => {
+    const { run, calls } = fakeRun((cmd) => {
+      if (cmd.includes('merge-base')) return { stdout: 'basesha\n' };
+      if (cmd.includes('diff')) return { stdout: 'a/One.al\r\n\r\nb/Two ü.al\n' };
+      return {};
+    });
+    const { io } = fakeIo({ dirs: [mirror] });
+    const files = await createProductSource(config, run, io).changedFiles(product, 9, source);
+    expect(files).toEqual(['a/One.al', 'b/Two ü.al']);
+    expect(calls[0]!.cmd).toEqual(['git', 'merge-base', source.headCommit, 'refs/demo/9/base']);
+    expect(calls[1]!.cmd).toEqual(['git', '-c', 'core.quotePath=false', 'diff', '--name-only', 'basesha', source.headCommit]);
+  });
+
+  test('restore resets hard, cleans, then re-applies the overlay', async () => {
+    const { run, calls } = fakeRun();
+    const { io } = fakeIo({ dirs: [mirror] });
+    await createProductSource(config, run, io).restore(product, 4, source);
+    expect(calls.map((c) => c.cmd.slice(1))).toEqual([
+      ['reset', '--hard', source.headCommit],
+      ['clean', '-fd'],
+    ]);
+    expect(calls[0]!.cwd).toBe(workPath(config, 4));
+  });
+
+  test('release does not throw when git fails and still removes the work folder', async () => {
+    const { run } = fakeRun(() => ({ exitCode: 128, stderr: 'fatal' }));
+    const fs = fakeIo({ dirs: [mirror, resolve('state', 'work', '6')] });
+    await createProductSource(config, run, fs.io).release(product, 6);
+    expect(fs.removed).toContain(resolve('state', 'work', '6'));
+  });
+
+  test('release removes the worktree and both refs', async () => {
+    const { run, calls } = fakeRun();
+    const { io } = fakeIo({ dirs: [mirror] });
+    await createProductSource(config, run, io).release(product, 6);
+    expect(calls.map((c) => c.cmd.slice(1))).toEqual([
+      ['worktree', 'remove', '--force', '--force', workPath(config, 6)],
+      ['update-ref', '-d', 'refs/demo/6/head'],
+      ['update-ref', '-d', 'refs/demo/6/base'],
+    ]);
+  });
+
+  test('sweep prunes and deletes work folders of items that are not running', async () => {
+    const { run, calls } = fakeRun();
+    const fs = fakeIo({
+      dirs: [mirror, resolve('state', 'work'), resolve('state', 'work', '77'), resolve('state', 'work', '88')],
+      files: { [resolve(mirror, 'last-gc')]: daysAgo(1) },
+    });
+    await createProductSource(config, run, fs.io, () => fixedNow).sweep([product], [88]);
+    expect(calls.map((c) => c.cmd.slice(1))).toEqual([['worktree', 'prune']]);
+    expect(fs.removed).toEqual([resolve('state', 'work', '77')]);
+  });
+
+  test('sweep runs gc when last-gc is 8 days old, not when 6', async () => {
+    for (const [age, expected] of [[8, true], [6, false]] as const) {
+      const { run, calls } = fakeRun();
+      const fs = fakeIo({ dirs: [mirror], files: { [resolve(mirror, 'last-gc')]: daysAgo(age) } });
+      await createProductSource(config, run, fs.io, () => fixedNow).sweep([product], []);
+      expect(calls.some((c) => c.cmd[1] === 'gc')).toBe(expected);
+      expect(fs.files.get(resolve(mirror, 'last-gc'))).toBe(expected ? fixedNow.toISOString() : daysAgo(age));
+    }
+  });
+
+  test('sweep runs gc when last-gc is missing and skips products without a mirror', async () => {
+    const { run, calls } = fakeRun();
+    const fs = fakeIo();
+    await createProductSource(config, run, fs.io, () => fixedNow).sweep([product], []);
+    expect(calls).toHaveLength(0);
+    const withMirror = fakeIo({ dirs: [mirror] });
+    await createProductSource(config, run, withMirror.io, () => fixedNow).sweep([product], []);
+    expect(calls.some((c) => c.cmd[1] === 'gc')).toBe(true);
+  });
+
+  test('sweep never throws', async () => {
+    const { run } = fakeRun(() => ({ exitCode: 1, stderr: 'boom' }));
+    const fs = fakeIo({ dirs: [mirror] });
+    await createProductSource(config, run, fs.io, () => fixedNow).sweep([product], []);
+  });
+
+  test('concurrent checkouts on one mirror never overlap git calls', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const { run, calls } = fakeRun(async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 2));
+      active--;
+      return {};
+    });
+    const { io } = fakeIo({ dirs: [mirror] });
+    const src = createProductSource(config, run, io);
+    await Promise.all([src.checkout(product, 1, source), src.checkout(product, 2, source)]);
+    expect(maxActive).toBe(1);
+    const firstAdd = calls.findIndex((c) => c.cmd[2] === 'add');
+    const secondFetch = calls.findIndex((c) => c.cmd[1] === 'fetch' && c.cmd[5]?.includes('/2/'));
+    expect(secondFetch).toBeGreaterThan(firstAdd);
+  });
+});

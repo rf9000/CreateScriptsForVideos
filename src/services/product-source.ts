@@ -1,0 +1,270 @@
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import type { ProductProfile } from '../products/profile.ts';
+import type { AppConfig } from '../types/index.ts';
+import { runProcess } from './process-runner.ts';
+import type { Env, RunProcess } from './process-runner.ts';
+import type { PrSource } from './source-ref.ts';
+
+export interface ProductSource {
+  /** Fetches the PR, makes the detached worktree with the overlay, returns its absolute path. */
+  checkout(product: ProductProfile, itemId: number, source: PrSource): Promise<string>;
+  /** Repo-relative paths that differ between the merge base with the target branch and the head commit. */
+  changedFiles(product: ProductProfile, itemId: number, source: PrSource): Promise<string[]>;
+  /** Makes the worktree exactly the head commit again; overlay files are put back. */
+  restore(product: ProductProfile, itemId: number, source: PrSource): Promise<void>;
+  /** Removes the worktree, the item's refs and its work folder. Never throws. */
+  release(product: ProductProfile, itemId: number): Promise<void>;
+  /** Prunes stale worktree registrations and deletes work folders of items not in `runningItemIds`; runs gc when the last one is over 7 days old. Never throws. */
+  sweep(products: ProductProfile[], runningItemIds: number[]): Promise<void>;
+}
+
+/** The file-system operations the module needs. */
+export interface SourceIo {
+  exists(path: string): Promise<boolean>;
+  mkdir(path: string): Promise<void>;
+  removeDir(path: string): Promise<void>;
+  /** Names of the entries directly inside `path`. */
+  listDir(path: string): Promise<string[]>;
+  /** Paths of all files under `path`, relative to it, with `/` separators. */
+  listFiles(path: string): Promise<string[]>;
+  copyFile(from: string, to: string): Promise<void>;
+  readText(path: string): Promise<string | undefined>;
+  writeText(path: string, text: string): Promise<void>;
+}
+
+export interface ProductSourceOptions {
+  /** Remote URL of the product's repository; defaults to the Azure DevOps URL. */
+  remoteUrl?: (config: AppConfig, product: ProductProfile) => string;
+}
+
+const GIT_TIMEOUT_MS = 10 * 60 * 1000;
+const GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const nodeSourceIo: SourceIo = {
+  exists: async (path) => {
+    try {
+      await stat(path);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  mkdir: async (path) => {
+    await mkdir(path, { recursive: true });
+  },
+  removeDir: (path) => rm(path, { recursive: true, force: true }),
+  listDir: async (path) => readdir(path),
+  listFiles: async (path) => {
+    const entries = await readdir(path, { recursive: true, withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name).slice(path.length + 1).replaceAll('\\', '/'));
+  },
+  copyFile: (from, to) => copyFile(from, to),
+  readText: async (path) => {
+    try {
+      return await readFile(path, 'utf-8');
+    } catch {
+      return undefined;
+    }
+  },
+  writeText: (path, text) => writeFile(path, text),
+};
+
+export function mirrorPath(config: AppConfig, product: ProductProfile): string {
+  return resolve(config.stateDir, 'repos', `${product.repoDir}.git`);
+}
+
+export function workPath(config: AppConfig, itemId: number): string {
+  return resolve(config.stateDir, 'work', String(itemId), 'repo');
+}
+
+function defaultRemoteUrl(config: AppConfig, product: ProductProfile): string {
+  const [org, project, repo] = [config.org, config.project, product.adoRepository ?? ''].map(encodeURIComponent);
+  return `https://dev.azure.com/${org}/${project}/_git/${repo}`;
+}
+
+const headRef = (itemId: number) => `refs/demo/${itemId}/head`;
+const baseRef = (itemId: number) => `refs/demo/${itemId}/base`;
+
+export function createProductSource(
+  config: AppConfig,
+  run: RunProcess = runProcess,
+  io: SourceIo = nodeSourceIo,
+  now: () => Date = () => new Date(),
+  options: ProductSourceOptions = {},
+): ProductSource {
+  const remoteUrl = options.remoteUrl ?? defaultRemoteUrl;
+  const authValue = `Authorization: Basic ${Buffer.from(`:${config.pat}`).toString('base64')}`;
+  const env: Env = {
+    ...process.env,
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.extraheader',
+    GIT_CONFIG_VALUE_0: authValue,
+  };
+  const chains = new Map<string, Promise<unknown>>();
+
+  /** One git call at a time per mirror. */
+  function serialised<T>(mirror: string, task: () => Promise<T>): Promise<T> {
+    const result = (chains.get(mirror) ?? Promise.resolve()).then(task, task);
+    chains.set(mirror, result.catch(() => undefined));
+    return result;
+  }
+
+  function scrub(text: string): string {
+    let out = text.replace(/Authorization:[^\r\n]*/gi, 'Authorization: [removed]');
+    if (config.pat) out = out.split(config.pat).join('[removed]');
+    return out.split(Buffer.from(`:${config.pat}`).toString('base64')).join('[removed]');
+  }
+
+  /** Runs git; returns the result and leaves the exit code to the caller. */
+  async function gitRaw(args: string[], cwd: string) {
+    const result = await run(['git', ...args], cwd, env, GIT_TIMEOUT_MS);
+    return result;
+  }
+
+  async function git(args: string[], cwd: string): Promise<string> {
+    const result = await gitRaw(args, cwd);
+    if (result.timedOut) throw new Error(`git ${args[0]} timed out after 10 minutes`);
+    if (result.exitCode !== 0) {
+      const lines = scrub(result.stderr).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      throw new Error(`git ${args[0]} failed: ${lines[lines.length - 1] ?? `exit code ${result.exitCode}`}`);
+    }
+    return result.stdout;
+  }
+
+  async function ensureMirror(product: ProductProfile): Promise<string> {
+    const mirror = mirrorPath(config, product);
+    if (!(await io.exists(mirror))) {
+      const parent = dirname(mirror);
+      await io.mkdir(parent);
+      await git(['clone', '--bare', '--no-tags', remoteUrl(config, product), mirror], parent);
+    }
+    return mirror;
+  }
+
+  async function applyOverlay(product: ProductProfile, worktree: string): Promise<void> {
+    if (!product.worktreeOverlay) return;
+    const from = resolve(product.worktreeOverlay);
+    if (!(await io.exists(from))) throw new Error(`worktree overlay not found: ${from}`);
+    for (const rel of await io.listFiles(from)) {
+      const target = join(worktree, rel);
+      if (await io.exists(target)) continue;
+      await io.mkdir(dirname(target));
+      await io.copyFile(join(from, rel), target);
+    }
+  }
+
+  async function removeWorktree(mirror: string, worktree: string): Promise<void> {
+    await gitRaw(['worktree', 'remove', '--force', '--force', worktree], mirror);
+    if (await io.exists(worktree)) await io.removeDir(worktree);
+  }
+
+  return {
+    checkout(product, itemId, source) {
+      const mirror = mirrorPath(config, product);
+      return serialised(mirror, async () => {
+        await ensureMirror(product);
+        await git(
+          [
+            'fetch',
+            '--no-tags',
+            'origin',
+            `+refs/heads/${source.sourceBranch}:${headRef(itemId)}`,
+            `+refs/heads/${source.targetBranch}:${baseRef(itemId)}`,
+          ],
+          mirror,
+        );
+        const ancestor = await gitRaw(['merge-base', '--is-ancestor', source.headCommit, headRef(itemId)], mirror);
+        if (ancestor.exitCode !== 0) {
+          throw new Error(
+            `PR ${source.prId} head ${source.headCommit.slice(0, 8)} is no longer on ${source.sourceBranch}; re-add the tag to use the new commit`,
+          );
+        }
+        const worktree = workPath(config, itemId);
+        await removeWorktree(mirror, worktree);
+        await git(['worktree', 'prune'], mirror);
+        await io.mkdir(dirname(worktree));
+        await git(['worktree', 'add', '--detach', worktree, source.headCommit], mirror);
+        await applyOverlay(product, worktree);
+        return worktree;
+      });
+    },
+
+    changedFiles(product, itemId, source) {
+      const mirror = mirrorPath(config, product);
+      return serialised(mirror, async () => {
+        const base = (await git(['merge-base', source.headCommit, baseRef(itemId)], mirror)).trim();
+        const out = await git(['-c', 'core.quotePath=false', 'diff', '--name-only', base, source.headCommit], mirror);
+        return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      });
+    },
+
+    restore(product, itemId, source) {
+      const mirror = mirrorPath(config, product);
+      return serialised(mirror, async () => {
+        const worktree = workPath(config, itemId);
+        await git(['reset', '--hard', source.headCommit], worktree);
+        await git(['clean', '-fd'], worktree);
+        await applyOverlay(product, worktree);
+      });
+    },
+
+    release(product, itemId) {
+      const mirror = mirrorPath(config, product);
+      return serialised(mirror, async () => {
+        const attempt = async (task: () => Promise<unknown>) => {
+          try {
+            await task();
+          } catch {
+            // release never throws
+          }
+        };
+        await attempt(() => removeWorktree(mirror, workPath(config, itemId)));
+        for (const ref of [headRef(itemId), baseRef(itemId)]) {
+          await attempt(() => gitRaw(['update-ref', '-d', ref], mirror));
+        }
+        await attempt(() => io.removeDir(resolve(config.stateDir, 'work', String(itemId))));
+      }).catch(() => undefined);
+    },
+
+    async sweep(products, runningItemIds) {
+      const seen = new Set<string>();
+      for (const product of products) {
+        const mirror = mirrorPath(config, product);
+        if (seen.has(mirror)) continue;
+        seen.add(mirror);
+        try {
+          if (!(await io.exists(mirror))) continue;
+          await serialised(mirror, async () => {
+            await git(['worktree', 'prune'], mirror);
+            const marker = join(mirror, 'last-gc');
+            const last = Date.parse((await io.readText(marker)) ?? '');
+            if (Number.isNaN(last) || now().getTime() - last > GC_INTERVAL_MS) {
+              await git(['gc', '--prune=now'], mirror);
+              await io.writeText(marker, now().toISOString());
+            }
+          });
+        } catch {
+          // sweep never throws
+        }
+      }
+      try {
+        const workRoot = resolve(config.stateDir, 'work');
+        if (!(await io.exists(workRoot))) return;
+        const running = new Set(runningItemIds.map(String));
+        for (const name of await io.listDir(workRoot)) {
+          if (running.has(name)) continue;
+          try {
+            await io.removeDir(join(workRoot, name));
+          } catch {
+            // keep going
+          }
+        }
+      } catch {
+        // sweep never throws
+      }
+    },
+  };
+}
