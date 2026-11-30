@@ -79,9 +79,9 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
     discoverApps: mock(() => [
-      { dir: 'base-application', name: 'Continia Banking', application: '29.0.0.0', platform: '29.0.0.0' },
-      { dir: 'banking-dk', name: 'Continia Banking DK', id: 'dk-app-id', application: '29.0.0.0' },
-      { dir: 'banking-w1', name: 'Continia Banking W1', id: 'w1-app-id', application: '29.0.0.0' },
+      { dir: 'base-application', name: 'Continia Banking', dependencies: [], dependencyIds: {}, application: '29.0.0.0', platform: '29.0.0.0' },
+      { dir: 'banking-dk', name: 'Continia Banking DK', dependencies: [], dependencyIds: {}, id: 'dk-app-id', application: '29.0.0.0' },
+      { dir: 'banking-w1', name: 'Continia Banking W1', dependencies: [], dependencyIds: {}, id: 'w1-app-id', application: '29.0.0.0' },
     ]),
   } satisfies PipelineDeps;
   return { deps, cli, query, store };
@@ -544,8 +544,8 @@ describe('runPipeline — product profile', () => {
       localizationAppPattern: '{CC}', fallbackLocalization: undefined,
     };
     deps.discoverApps.mockImplementation(() => [
-      { dir: 'Cloud', name: 'Other', id: 'main-id', application: '29.0.0.0' },
-      { dir: 'DK', name: 'Other DK', id: 'other-dk-id', application: '29.0.0.0' },
+      { dir: 'Cloud', name: 'Other', dependencies: [], dependencyIds: {}, id: 'main-id', application: '29.0.0.0' },
+      { dir: 'DK', name: 'Other DK', dependencies: [], dependencyIds: {}, id: 'other-dk-id', application: '29.0.0.0' },
     ]);
     await runPipeline(withProduct(other), { ...context, productKey: 'other' }, {}, deps);
     expect(deps.discoverApps).toHaveBeenCalledWith('/repos/Other Product - Extensions');
