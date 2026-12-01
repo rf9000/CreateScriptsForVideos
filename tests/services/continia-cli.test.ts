@@ -1,5 +1,5 @@
 import { describe, test, expect, mock } from 'bun:test';
-import { createContiniaCli, waitForRunning, ContiniaCliError, TRANSIENT_RETRY_DELAYS_MS } from '../../src/services/continia-cli.ts';
+import { createContiniaCli, waitForRunning, ContiniaCliError, TRANSIENT_CLI_ERROR, TRANSIENT_RETRY_DELAYS_MS } from '../../src/services/continia-cli.ts';
 import type { ContiniaCli, EnvInfo, Exec, ExecResult } from '../../src/services/continia-cli.ts';
 import { testConfig } from '../helpers/config.ts';
 
@@ -322,6 +322,52 @@ describe('transient retries on a fresh environment', () => {
     const rows = await createContiniaCli(testConfig(), rowsExec, fast).deployApp('e1', '/wt/app', { cwd: '/wt' });
     expect(rows[0]!.code).toBe('symbol-fetch-failed');
     expect(rowsExec).toHaveBeenCalledTimes(4);
+  });
+
+  test('a status code is transient only as a number of its own, not inside an id or a source position', () => {
+    for (const text of ['503 Service Temporarily Unavailable', 'HTTP 502', 'status code 504.', 'failed (503)', 'request timed out']) {
+      expect(TRANSIENT_CLI_ERROR.test(text)).toBe(true);
+    }
+    for (const text of [
+      'environment 4deb5031-2979-4c92-845e-af5045024015 is not running',
+      'X.al(502,28): error AL0132: no definition',
+      'X.al(12,503): error AL0132: no definition',
+      'took 15023 ms',
+    ]) {
+      expect(TRANSIENT_CLI_ERROR.test(text)).toBe(false);
+    }
+  });
+
+  test('an error that only names an environment id with 503 in it is not retried', async () => {
+    const exec = execReturning({ exitCode: 1, stderr: 'environment a5031e02-0000-4000-8000-000000000000 not found' });
+    await expect(createContiniaCli(testConfig(), exec, fast).downloadSymbols('e1', 'a', '/r')).rejects.toThrow('not found');
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
+  test('deployApp spends its timeout once: a retry gets what is left, and none starts past the deadline', async () => {
+    let clock = 0;
+    const timeouts: number[] = [];
+    const exec = mock(async (_cmd: string[], timeoutMs: number) => {
+      timeouts.push(timeoutMs);
+      clock += 50_000;
+      return {
+        exitCode: 1,
+        stdout: '[{"app":"A","compiled":false,"published":false,"code":"symbol-fetch-failed","error":"503 Service Unavailable"}]',
+        stderr: '',
+      };
+    });
+    const slept: number[] = [];
+    const cli = createContiniaCli(testConfig(), exec, {
+      now: () => clock,
+      sleep: async (ms: number) => {
+        slept.push(ms);
+        clock += ms;
+      },
+    });
+    const rows = await cli.deployApp('e1', '/wt/app', { cwd: '/wt', timeoutMs: 100_000 });
+    expect(rows[0]!.code).toBe('symbol-fetch-failed');
+    expect(timeouts).toEqual([100_000, 20_000]);
+    expect(slept).toEqual([30_000]);
   });
 
   test('the default backoff is agent-tester\'s', () => {

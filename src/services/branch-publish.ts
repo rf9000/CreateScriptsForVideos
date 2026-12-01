@@ -95,9 +95,11 @@ export async function publishBranchApps(deps: BranchPublishDeps, args: BranchPub
 
     const published = new Set<string>();
     const done: string[] = [];
+    const remainingMs = () => args.timeoutMs - (now() - started);
+    const timedOut = (dir: string): BranchPublishResult =>
+      ({ ok: false, reason: `timed out after ${Math.round(args.timeoutMs / 60_000)} min`, app: dir });
     for (const dir of order) {
-      const remaining = args.timeoutMs - (now() - started);
-      if (remaining <= 0) return { ok: false, reason: `timed out after ${Math.round(args.timeoutMs / 60_000)} min`, app: dir };
+      if (remainingMs() <= 0) return timedOut(dir);
 
       log(`publish: deploying ${dir}`);
       await installDeps(dir);
@@ -108,13 +110,15 @@ export async function publishBranchApps(deps: BranchPublishDeps, args: BranchPub
           cwd: repoPath,
           ...(ruleset ? { ruleset } : {}),
           ...(args.unpublishDependents ? { unpublishDependents: true } : {}),
-          timeoutMs: remaining,
+          // The budget covers the whole stage: every attempt gets what is left when it starts.
+          timeoutMs: remainingMs(),
         });
       let rows = await deploy();
       for (const delay of SIBLING_RACE_RETRY_DELAYS_MS) {
         if (!isSiblingRace(rows, published)) break;
         log(`publish: ${dir}: an app just published is reported as not published - redeploying in ${Math.round(delay / 1000)}s`);
         await sleep(delay);
+        if (remainingMs() <= 0) return timedOut(dir);
         rows = await deploy();
       }
       if (rows.length === 0) return { ok: false, reason: 'deploy returned no result', app: dir };

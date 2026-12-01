@@ -165,10 +165,11 @@ function toDeployRow(row: Json): DeployAppResult {
 /**
  * DemoPortal faults that say nothing about the call or the code: an HTTP timeout inside the CLI, a 5xx
  * from the gateway, a dropped socket. Freshly booted environments answer this way for a while.
- * Same rule as agent-tester's TRANSIENT_CLI_ERROR.
+ * agent-tester's TRANSIENT_CLI_ERROR, except that a status code counts only as a number of its own:
+ * 503 inside an environment id or a source position (`X.al(502,28)`) says nothing about the gateway.
  */
 export const TRANSIENT_CLI_ERROR =
-  /timed out|50[234]|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|ECONNRESET|ETIMEDOUT|socket hang up/i;
+  /timed out|(?<![\w.,-])50[234](?![\w,-]|\.\d)|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|ECONNRESET|ETIMEDOUT|socket hang up/i;
 
 /** Backoff for transient retries: long enough for a waking environment to start serving. */
 export const TRANSIENT_RETRY_DELAYS_MS: readonly number[] = [30_000, 60_000, 120_000];
@@ -180,19 +181,30 @@ const DEPS_RETRY_DELAY_MS = 15_000;
 export function createContiniaCli(
   config: AppConfig,
   exec: Exec = defaultExec,
-  opts: { retryDelayMs?: number; transientRetryDelaysMs?: readonly number[] } = {},
+  opts: {
+    retryDelayMs?: number;
+    transientRetryDelaysMs?: readonly number[];
+    /** Test overrides for the clock and the wait behind a deploy's deadline. */
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): ContiniaCli {
   const retryDelayMs = opts.retryDelayMs ?? DEPS_RETRY_DELAY_MS;
   const transientRetryDelaysMs = opts.transientRetryDelaysMs ?? TRANSIENT_RETRY_DELAYS_MS;
+  const now = opts.now ?? (() => Date.now());
+  const sleep = opts.sleep ?? ((ms: number) => Bun.sleep(ms));
 
   /**
    * Retries a call whose failure matched TRANSIENT_CLI_ERROR, or whose result `isTransientResult` calls
    * transient. Only around calls that are safe to repeat: a dry run, a symbol download and a
    * deploy that never got past symbol fetch. Ported from agent-tester's withTransientRetry.
+   * With a `deadline` (clock time), no retry starts that the wait before it would carry past it:
+   * the last failure stands instead.
    */
   async function withTransientRetry<T>(
     call: () => Promise<T>,
     isTransientResult?: (value: T) => boolean,
+    deadline?: number,
   ): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       let value: T | undefined;
@@ -205,11 +217,11 @@ export function createContiniaCli(
         error = err;
       }
       const delay = transientRetryDelaysMs[attempt];
-      if (delay === undefined) {
+      if (delay === undefined || (deadline !== undefined && now() + delay >= deadline)) {
         if (error !== undefined) throw error;
         return value as T;
       }
-      await Bun.sleep(delay);
+      await sleep(delay);
     }
   }
 
@@ -371,8 +383,10 @@ export function createContiniaCli(
     async deployApp(envId, appDirAbs, opts) {
       // A deploy whose only failures are symbol fetches the environment answered with a transient error
       // never compiled or published anything, so repeating it is safe. Any other red row is a real result.
+      // `timeoutMs` is the budget for all attempts together: each one gets what is left of it.
+      const deadline = opts.timeoutMs === undefined ? undefined : now() + opts.timeoutMs;
       return withTransientRetry(
-        () => deployOnce(envId, appDirAbs, opts),
+        () => deployOnce(envId, appDirAbs, deadline === undefined ? opts : { ...opts, timeoutMs: Math.max(1, deadline - now()) }),
         (rows) => {
           const failed = rows.filter((r) => !(r.compiled && r.published));
           return (
@@ -380,6 +394,7 @@ export function createContiniaCli(
             failed.every((r) => r.code === 'symbol-fetch-failed' && TRANSIENT_CLI_ERROR.test(String(r.error ?? '')))
           );
         },
+        deadline,
       );
     },
 

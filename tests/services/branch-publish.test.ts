@@ -144,6 +144,28 @@ describe('publishBranchApps', () => {
     expect(s.calls.filter((c) => c === 'deploy:import')).toHaveLength(3);
   });
 
+  test('a sibling-race redeploy gets the time that is left then, not the time left at the first try', async () => {
+    const sib: DeployAppResult = { app: 'import', compiled: false, published: false, code: 'unpublished-sibling', error: 'base-application is not published' };
+    const s = setup({
+      'base-application': [{ app: 'base-application', compiled: true, published: true }],
+      import: [[sib], [sib], [{ app: 'import', compiled: true, published: true }]],
+    });
+    const now = () => s.slept.reduce((a, b) => a + b, 0);
+    expect(await s.run([], { timeoutMs: 600_000 }, graph, now)).toEqual({ ok: true, apps: core });
+    expect(s.opts['import']!.map((o) => o.timeoutMs)).toEqual([600_000, 570_000, 510_000]);
+  });
+
+  test('a sibling-race redeploy does not start once the budget is spent', async () => {
+    const sib: DeployAppResult = { app: 'import', compiled: false, published: false, code: 'unpublished-sibling', error: 'base-application is not published' };
+    const s = setup({
+      'base-application': [{ app: 'base-application', compiled: true, published: true }],
+      import: [[sib], [sib], [sib]],
+    });
+    const now = () => s.slept.reduce((a, b) => a + b, 0);
+    expect(await s.run([], { timeoutMs: 80_000 }, graph, now)).toEqual({ ok: false, reason: 'timed out after 1 min', app: 'import' });
+    expect(s.calls.filter((c) => c === 'deploy:import')).toHaveLength(2);
+  });
+
   test('an elapsed budget ends the run before the first app', async () => {
     const s = setup();
     let n = 0;
