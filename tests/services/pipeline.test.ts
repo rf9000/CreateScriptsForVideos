@@ -666,9 +666,15 @@ describe('runPipeline — pull request source', () => {
       );
     }
 
-    // The country app's dependencies go on from the worktree; the app itself comes from the branch.
+    // Only the activation app goes on before the branch stage: plain deps install would put catalogue
+    // builds of the product's own apps on, which Business Central then refuses to replace.
+    expect(cliCalls(cli).slice(0, 2)).toEqual([
+      ['createEnvironment', 'Demo #42 Demo merge rules', 'profile-1'],
+      ['installAppById', 'env-1', ACTIVATION_APP_ID],
+    ]);
     expect(cli.installAppById.mock.calls.map((c) => c[1])).toEqual([ACTIVATION_APP_ID]);
-    expect(cli.installDependencies.mock.calls[0]).toEqual(['env-1', 'banking-w1', WORKTREE]);
+    expect(cli.installDependencies).not.toHaveBeenCalled();
+    expect(cli.installAppById.mock.invocationCallOrder[0]!).toBeLessThan(deps.publishBranchApps.mock.invocationCallOrder[0]!);
 
     expect(deps.publishBranchApps).toHaveBeenCalledTimes(1);
     const args = deps.publishBranchApps.mock.calls[0]![1];

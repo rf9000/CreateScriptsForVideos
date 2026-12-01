@@ -443,9 +443,10 @@ export async function runPipeline(
       await deps.waitForRunning(cli, state.envId, config.envReadyTimeoutMinutes * 60_000);
 
       // D. Activate: Continia products need the activation app before any deploy.
-      // From a pull request the country app is published from the worktree by the branch step, so
-      // only its dependencies go on here, and only until that step has run.
-      const countryStep = !state.countryAppInstalled && !state.branchPublished && countryDir;
+      // From a pull request only the activation app goes on here: the branch step installs the
+      // external dependencies and publishes the country app from the worktree. A plain deps install
+      // would put catalogue builds of the product's own apps on, which then block their replacement.
+      const countryStep = !source && !state.countryAppInstalled && countryDir;
       if (!state.activated || countryStep) enter('activate');
       if (!state.activated) {
         const install = await cli.installAppById(state.envId, ACTIVATION_APP_ID);
@@ -462,14 +463,12 @@ export async function runPipeline(
         const country = productApps.find((app) => app.dir === countryStep);
         if (!country?.id) return failed(`no app id in ${countryStep}/app.json`);
         await cli.installDependencies(state.envId, countryStep, resolve(repoPath));
-        if (!source) {
-          const install = await cli.installAppById(state.envId, country.id);
-          if (!install.installed) {
-            return failed(`country app "${country.name}" install failed (${install.reasonCode ?? 'no reason code'})`);
-          }
-          state.countryAppInstalled = true;
-          save();
+        const install = await cli.installAppById(state.envId, country.id);
+        if (!install.installed) {
+          return failed(`country app "${country.name}" install failed (${install.reasonCode ?? 'no reason code'})`);
         }
+        state.countryAppInstalled = true;
+        save();
       }
     } catch (err) {
       return failed(`environment setup failed: ${err instanceof Error ? err.message : String(err)}`);
