@@ -187,8 +187,10 @@ same way here.
   video, deliver), for the dashboard's stage chips. The monitor reads both files from inside the
   container through docker-socket-proxy, so no volume needs mounting into it.
 - **Resuming a failed item:** each item's output folder holds `pipeline-state.json` (no
-  credentials). Run `docker compose exec create-scripts-for-videos bun src/cli/index.ts test-item
-  <id> --resume` to continue from the last good step, e.g. reuse the generated PTE and the
+  credentials). Run `docker compose exec -u claude -e HOME=/home/claude create-scripts-for-videos bun
+  src/cli/index.ts test-item <id> --resume` to continue from the last good step (as `claude`, the
+  watcher's user: a root run leaves files the watcher cannot sweep, and git refuses a repository
+  owned by another user), e.g. reuse the generated PTE and the
   provisioned environment after a deploy failure. A resumed `create video` item stays a video item
   (the mode is saved in `pipeline-state.json`); add `--video` to turn a script-only item into a
   video item. A second recording reuses the same environment, so the comment warns that the demo

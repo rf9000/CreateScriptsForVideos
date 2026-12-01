@@ -270,6 +270,79 @@ describe('product source', () => {
     expect(fs.removed).toEqual([resolve('state', 'work', '77')]);
   });
 
+  test('checkout writes the owner marker before it adds the worktree; release removes it with the work folder', async () => {
+    const marker = resolve('state', 'work', '5', 'owner.json');
+    let markerAtAdd: string | undefined;
+    const fs = fakeIo({ dirs: [mirror] });
+    const { run } = fakeRun((cmd) => {
+      if (cmd[1] === 'worktree' && cmd[2] === 'add') markerAtAdd = fs.files.get(marker);
+      return {};
+    });
+    const src = createProductSource(config, run, fs.io, () => fixedNow);
+    await src.checkout(product, 5, source);
+    expect(JSON.parse(markerAtAdd!)).toEqual({ pid: process.pid, startedAt: fixedNow.toISOString() });
+    await src.release(product, 5);
+    expect(fs.removed).toContain(resolve('state', 'work', '5'));
+  });
+
+  describe('sweep and the owner marker of another process', () => {
+    const workDir = resolve('state', 'work', '77');
+    const refs = 'refs/demo/77/head\nrefs/demo/77/base\n';
+
+    async function sweepWith(marker: string | undefined, alive: (pid: number) => boolean) {
+      const { run, calls } = fakeRun((cmd) => (cmd[1] === 'for-each-ref' ? { stdout: refs } : {}));
+      const fs = fakeIo({
+        dirs: [mirror, resolve('state', 'work'), workDir],
+        files: marker === undefined ? {} : { [resolve(workDir, 'owner.json')]: marker },
+      });
+      const pids: number[] = [];
+      const isAlive = (pid: number) => {
+        pids.push(pid);
+        return alive(pid);
+      };
+      await createProductSource(config, run, fs.io, () => fixedNow, { isAlive }).sweep([product], []);
+      return {
+        removed: fs.removed,
+        deletedRefs: calls.filter((c) => c.cmd[1] === 'update-ref').map((c) => c.cmd[3]),
+        gc: calls.some((c) => c.cmd[1] === 'gc'),
+        pids,
+      };
+    }
+    const owner = (hoursAgo: number) =>
+      JSON.stringify({ pid: 4242, startedAt: new Date(fixedNow.getTime() - hoursAgo * 3_600_000).toISOString() });
+
+    test('a live owner keeps the folder and the refs, and no gc runs', async () => {
+      const r = await sweepWith(owner(1), () => true);
+      expect(r.pids).toEqual([4242]);
+      expect(r.removed).toEqual([]);
+      expect(r.deletedRefs).toEqual([]);
+      expect(r.gc).toBe(false);
+    });
+
+    test('a dead owner is swept', async () => {
+      const r = await sweepWith(owner(1), () => false);
+      expect(r.removed).toEqual([workDir]);
+      expect(r.deletedRefs).toEqual(['refs/demo/77/head', 'refs/demo/77/base']);
+      expect(r.gc).toBe(true);
+    });
+
+    test('a marker older than 24 hours is swept even when its pid is alive', async () => {
+      const r = await sweepWith(owner(25), () => true);
+      expect(r.removed).toEqual([workDir]);
+      expect(r.deletedRefs).toEqual(['refs/demo/77/head', 'refs/demo/77/base']);
+      expect(r.gc).toBe(true);
+    });
+
+    test('a missing or unparsable marker is swept', async () => {
+      for (const marker of [undefined, 'not json', '{"startedAt":"2026-11-30T11:00:00Z"}']) {
+        const r = await sweepWith(marker, () => true);
+        expect(r.removed).toEqual([workDir]);
+        expect(r.deletedRefs).toEqual(['refs/demo/77/head', 'refs/demo/77/base']);
+        expect(r.gc).toBe(true);
+      }
+    });
+  });
+
   test('sweep runs gc when last-gc is 8 days old, not when 6', async () => {
     for (const [age, expected] of [[8, true], [6, false]] as const) {
       const { run, calls } = fakeRun();

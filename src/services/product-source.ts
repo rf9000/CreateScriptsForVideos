@@ -15,7 +15,11 @@ export interface ProductSource {
   restore(product: ProductProfile, itemId: number, source: PrSource): Promise<void>;
   /** Removes the worktree, the item's refs and its work folder. Never throws. */
   release(product: ProductProfile, itemId: number): Promise<void>;
-  /** Prunes stale worktree registrations and deletes work folders of items not in `runningItemIds`; runs gc when the last one is over 7 days old. Never throws. */
+  /**
+   * Prunes stale worktree registrations and deletes the refs and work folders of items that are not running:
+   * not in `runningItemIds` and without an owner marker of a live process. Runs gc when the last one is over
+   * 7 days old and no item is running. Never throws.
+   */
   sweep(products: ProductProfile[], runningItemIds: number[]): Promise<void>;
 }
 
@@ -37,10 +41,25 @@ export interface SourceIo {
 export interface ProductSourceOptions {
   /** Remote URL of the product's repository; defaults to the Azure DevOps URL. */
   remoteUrl?: (config: AppConfig, product: ProductProfile) => string;
+  /** Whether a process with this id runs; defaults to a signal-0 probe. */
+  isAlive?: (pid: number) => boolean;
 }
 
 const GIT_TIMEOUT_MS = 10 * 60 * 1000;
 const GC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Pids are reused: an owner marker older than this counts as dead whatever its pid. */
+const OWNER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const OWNER_FILE = 'owner.json';
+
+/** Signal 0 checks existence only; EPERM means the process exists under another user. */
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
 
 export const nodeSourceIo: SourceIo = {
   exists: async (path) => {
@@ -130,6 +149,8 @@ export function createProductSource(
   options: ProductSourceOptions = {},
 ): ProductSource {
   const remoteUrl = options.remoteUrl ?? defaultRemoteUrl;
+  const isAlive = options.isAlive ?? processAlive;
+  const workRoot = resolve(config.stateDir, 'work');
   const authValue = `Authorization: Basic ${Buffer.from(`:${config.pat}`).toString('base64')}`;
   const env: Env = {
     ...process.env,
@@ -188,6 +209,34 @@ export function createProductSource(
     }
   }
 
+  /** True when the marker names a live process and is younger than OWNER_MAX_AGE_MS. */
+  function ownerAlive(text: string | undefined): boolean {
+    if (text === undefined) return false;
+    try {
+      const marker = JSON.parse(text) as { pid?: unknown; startedAt?: unknown };
+      const started = Date.parse(typeof marker.startedAt === 'string' ? marker.startedAt : '');
+      if (typeof marker.pid !== 'number' || Number.isNaN(started)) return false;
+      if (now().getTime() - started > OWNER_MAX_AGE_MS) return false;
+      return isAlive(marker.pid);
+    } catch {
+      return false;
+    }
+  }
+
+  /** `runningItemIds` plus the items whose work folder names a live owner (a run in another process). */
+  async function runningItems(runningItemIds: number[]): Promise<Set<string>> {
+    const running = new Set(runningItemIds.map(String));
+    try {
+      if (!(await io.exists(workRoot))) return running;
+      for (const name of await io.listDir(workRoot)) {
+        if (!running.has(name) && ownerAlive(await io.readText(join(workRoot, name, OWNER_FILE)))) running.add(name);
+      }
+    } catch {
+      // an unreadable work root has no owners
+    }
+    return running;
+  }
+
   async function removeWorktree(mirror: string, worktree: string): Promise<void> {
     await gitRaw(['worktree', 'remove', '--force', '--force', worktree], mirror);
     if (await io.exists(worktree)) await io.removeDir(worktree);
@@ -219,6 +268,11 @@ export function createProductSource(
         await removeWorktree(mirror, worktree);
         await git(['worktree', 'prune'], mirror);
         await io.mkdir(dirname(worktree));
+        // Tells a sweep in another process (the watcher) that this checkout is in use.
+        await io.writeText(
+          join(dirname(worktree), OWNER_FILE),
+          JSON.stringify({ pid: process.pid, startedAt: now().toISOString() }),
+        );
         await git(['worktree', 'add', '--detach', worktree, source.headCommit], mirror);
         await applyOverlay(product, worktree);
         return worktree;
@@ -258,11 +312,12 @@ export function createProductSource(
         for (const ref of [headRef(itemId), baseRef(itemId)]) {
           await attempt(() => gitRaw(['update-ref', '-d', ref], mirror));
         }
-        await attempt(() => io.removeDir(resolve(config.stateDir, 'work', String(itemId))));
+        await attempt(() => io.removeDir(join(workRoot, String(itemId))));
       }).catch(() => undefined);
     },
 
     async sweep(products, runningItemIds) {
+      const running = await runningItems(runningItemIds);
       const seen = new Set<string>();
       for (const product of products) {
         const mirror = mirrorPath(config, product);
@@ -272,12 +327,13 @@ export function createProductSource(
           if (!(await io.exists(mirror))) continue;
           await serialised(mirror, async () => {
             await git(['worktree', 'prune'], mirror);
-            const running = new Set(runningItemIds.map(String));
             const refs = await git(['for-each-ref', '--format=%(refname)', 'refs/demo'], mirror);
             for (const ref of refs.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
               if (running.has(ref.split('/')[2] ?? '')) continue;
               await git(['update-ref', '-d', ref], mirror);
             }
+            // gc --prune=now could delete objects a running fetch has just written.
+            if (running.size > 0) return;
             const marker = join(mirror, 'last-gc');
             const last = Date.parse((await io.readText(marker)) ?? '');
             if (Number.isNaN(last) || now().getTime() - last > GC_INTERVAL_MS) {
@@ -290,9 +346,7 @@ export function createProductSource(
         }
       }
       try {
-        const workRoot = resolve(config.stateDir, 'work');
         if (!(await io.exists(workRoot))) return;
-        const running = new Set(runningItemIds.map(String));
         for (const name of await io.listDir(workRoot)) {
           if (running.has(name)) continue;
           try {
