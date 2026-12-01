@@ -97,4 +97,9 @@ describe('sameValue', () => {
     expect(sameValue('0', '50')).toBe(false);
     expect(sameValue('', '50')).toBe(false);
   });
+  test('a code with a leading zero is text: a dropped first digit is not the same value', () => {
+    expect(sameValue('21000021', '021000021')).toBe(false);
+    expect(sameValue('021000021', '021000021')).toBe(true);
+    expect(sameValue('0.50', '0.5')).toBe(true);
+  });
 });

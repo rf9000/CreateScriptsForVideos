@@ -94,6 +94,9 @@ export function sameValue(shown: string, typed: unknown): boolean {
   const a = shown.trim().toLowerCase();
   const b = String(typed ?? '').trim().toLowerCase();
   if (a === b) return true;
+  // "021000021" is a code, not a number: read as one, a dropped first digit would compare equal.
+  const code = (s: string) => /^-?0\d/.test(s);
+  if (code(a) || code(b)) return false;
   const num = (s: string) => Number(s.replace(/[\s,]/g, ''));
   return a !== '' && b !== '' && !Number.isNaN(num(a)) && num(a) === num(b);
 }
