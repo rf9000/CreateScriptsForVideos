@@ -283,6 +283,14 @@ export function createProductSource(
       const mirror = mirrorPath(config, product);
       return serialised(mirror, async () => {
         await ensureMirror(product);
+        // Tells a sweep in another process (the watcher) that this item is in use, before the fetch
+        // writes its refs and objects, so neither the refs nor a gc pass can pull them away.
+        const workDir = join(workRoot, String(itemId));
+        await io.mkdir(workDir);
+        await io.writeText(
+          join(workDir, OWNER_FILE),
+          JSON.stringify({ pid: process.pid, startedAt: now().toISOString() }),
+        );
         await fetchSource(mirror, itemId, source);
         const ancestor = await gitRaw(['merge-base', '--is-ancestor', source.headCommit, headRef(itemId)], mirror);
         if (ancestor.timedOut) throw new Error('git merge-base timed out after 10 minutes');
@@ -295,11 +303,6 @@ export function createProductSource(
         await removeWorktree(mirror, worktree);
         await git(['worktree', 'prune'], mirror);
         await io.mkdir(dirname(worktree));
-        // Tells a sweep in another process (the watcher) that this checkout is in use.
-        await io.writeText(
-          join(dirname(worktree), OWNER_FILE),
-          JSON.stringify({ pid: process.pid, startedAt: now().toISOString() }),
-        );
         await git(['worktree', 'add', '--detach', worktree, source.headCommit], mirror);
         await applyOverlay(product, worktree);
         // A missing host folder becomes an empty bind mount: fail here, not at the first compile.

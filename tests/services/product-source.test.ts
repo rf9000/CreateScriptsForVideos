@@ -354,17 +354,20 @@ describe('product source', () => {
     expect(fs.removed).toEqual([resolve('state', 'work', '77')]);
   });
 
-  test('checkout writes the owner marker before it adds the worktree; release removes it with the work folder', async () => {
+  test('checkout writes the owner marker before the fetch and the worktree; release removes it with the work folder', async () => {
     const marker = resolve('state', 'work', '5', 'owner.json');
+    let markerAtFetch: string | undefined;
     let markerAtAdd: string | undefined;
     const fs = fakeIo({ dirs: [mirror] });
     const { run } = fakeRun((cmd) => {
+      if (cmd[1] === 'fetch') markerAtFetch = fs.files.get(marker);
       if (cmd[1] === 'worktree' && cmd[2] === 'add') markerAtAdd = fs.files.get(marker);
       return {};
     });
     const src = createProductSource(config, run, fs.io, () => fixedNow);
     await src.checkout(product, 5, source);
     expect(JSON.parse(markerAtAdd!)).toEqual({ pid: process.pid, startedAt: fixedNow.toISOString() });
+    expect(markerAtFetch).toBe(markerAtAdd);
     await src.release(product, 5);
     expect(fs.removed).toContain(resolve('state', 'work', '5'));
   });
