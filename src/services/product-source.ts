@@ -157,6 +157,8 @@ export function createProductSource(
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.extraheader',
     GIT_CONFIG_VALUE_0: authValue,
+    // A failed authentication must fail, never wait for input.
+    GIT_TERMINAL_PROMPT: '0',
   };
   function scrub(text: string): string {
     let out = text.replace(/Authorization:[^\r\n]*/gi, 'Authorization: [removed]');
@@ -324,7 +326,8 @@ export function createProductSource(
       return serialised(mirror, async () => {
         const worktree = workPath(config, itemId);
         await git(['reset', '--hard', source.headCommit], worktree);
-        await git(['clean', '-fd'], worktree);
+        // -x: an ignored file an agent changed must go too; the overlay is put back right after.
+        await git(['clean', '-fdx'], worktree);
         await applyOverlay(product, worktree);
       });
     },

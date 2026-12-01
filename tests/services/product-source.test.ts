@@ -177,6 +177,7 @@ describe('product source', () => {
       expect(call.env?.GIT_CONFIG_COUNT).toBe('1');
       expect(call.env?.GIT_CONFIG_KEY_0).toBe('http.extraheader');
       expect(call.env?.GIT_CONFIG_VALUE_0).toBe(`Authorization: Basic ${base64}`);
+      expect(call.env?.GIT_TERMINAL_PROMPT).toBe('0');
     }
   });
 
@@ -310,13 +311,13 @@ describe('product source', () => {
     expect(calls[1]!.cmd).toEqual(['git', '-c', 'core.quotePath=false', 'diff', '--name-only', 'basesha', source.headCommit]);
   });
 
-  test('restore resets hard, cleans, then re-applies the overlay', async () => {
+  test('restore resets hard, cleans ignored files too, then re-applies the overlay', async () => {
     const { run, calls } = fakeRun();
     const { io } = fakeIo({ dirs: [mirror] });
     await createProductSource(config, run, io).restore(product, 4, source);
     expect(calls.map((c) => c.cmd.slice(1))).toEqual([
       ['reset', '--hard', source.headCommit],
-      ['clean', '-fd'],
+      ['clean', '-fdx'],
     ]);
     expect(calls[0]!.cwd).toBe(workPath(config, 4));
   });
