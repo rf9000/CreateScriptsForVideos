@@ -99,6 +99,31 @@ steps:
       - repeater: Control1
     invokeType: Edit
     description: Invoke row on <caption>Control1</caption>
+  - type: filter                        # find one record in a list: add a filter on a column...
+    target:
+      - page: Vendor Bank Account List  # with runtimeRef when the list is not the start page
+    operation: add
+    column:
+      field: Code
+      scope: filter
+    description: Add filter for <caption>Code</caption> on <caption>Vendor Bank Account List</caption>
+  - type: input                         # ...and type the value into it
+    target:
+      - page: Vendor Bank Account List
+      - scope: filter
+        field: Code
+    value: OPERATING
+    description: Input <value>OPERATING</value> into <caption>Code</caption>
+  - type: close-page                    # leave a card: close it, then the page-closed marker
+    target:
+      - page: Vendor Bank Account Card
+        runtimeRef: p2
+    description: Close page <caption>Vendor Bank Account Card</caption>
+  - type: page-closed
+    source:
+      page: Vendor Bank Account Card
+    runtimeId: p2
+    description: Page <caption>Vendor Bank Account Card</caption> was closed.
   - type: validate                      # prove the outcome with a value that is certain
     target:
       - page: Bank Account Card
@@ -122,9 +147,21 @@ Rules:
   list parts and document lines are shown inside their host page. Give it no `page-shown`; target
   it through the host with `- part: <part name>` followed by `- page: <the part's page>`, as above.
   A wizard's Next keeps the same page.
-- Pick a list row with `set-current-row` before acting on it. `relative` counts rows from the row
-  that is current when the list opens; work it out from the order the PTE seeds the records in,
-  and say in `notes` which row you meant.
+- Never count rows to reach a record on a list page. The environment already holds the standard
+  demo company's records (vendors, customers, bank accounts and their bank accounts), so a seeded
+  record is rarely on the first rows. Filter the list down to the record instead: a `filter` step
+  on a column that identifies it, then an `input` with the value (shapes above), then open the row
+  with `invokeType: Edit`. Use a value only the seeded record has; add a second filter when one
+  column is not enough.
+- After the record's card opens, `validate` a key field first (its `Code` or `No.`), before any
+  `input`. A wrong record then stops the recording at once instead of being edited.
+- `page-closed` only notes that a page went away; it closes nothing. A lookup closes with its
+  `LookupOk`. Any other page you leave (a card, before the next step on its list) needs a
+  `close-page` step first, then its `page-closed`. Without it the card stays open and the next
+  step on the list fails.
+- `set-current-row` with `relative` is for lists whose rows the demo fully owns: a wizard's list
+  part, the lines of a document the recording created. `relative` counts rows from the row that is
+  current when the list opens. Say in `notes` which row you meant.
 - Option and enum fields take the caption shown in their dropdown (e.g. `Fixed Amount`), never a
   number: BC's engine reads a number as a position in the dropdown, which is often not the enum
   ordinal. The symbols tool lists each enum field's captions.

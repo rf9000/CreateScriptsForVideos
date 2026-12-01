@@ -32,6 +32,18 @@ describe('lintRecording', () => {
     expect(lintRecording(v1)).toContain('step 0: unknown step type "action"');
   });
 
+  test('accepts close-page, the step that closes a card before going back to its list', () => {
+    const closing: Recording = {
+      ...good,
+      steps: [
+        ...good.steps,
+        { type: 'close-page', target: [{ page: 'Bank Account Card', runtimeRef: 'bhi' }] },
+        { type: 'page-closed', source: { page: 'Bank Account Card' }, runtimeId: 'bhi' },
+      ],
+    };
+    expect(lintRecording(closing)).toEqual([]);
+  });
+
   test('requires a validate step', () => {
     expect(lintRecording({ ...good, steps: good.steps.slice(0, 5) })).toContain(
       'no validate step: the recording must prove the demo outcome',

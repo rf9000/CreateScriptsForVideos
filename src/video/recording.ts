@@ -28,7 +28,7 @@ export type Narration = Record<number, string>;
 
 // From BC's recorder; set-current-row picks a list row, page-closed follows a lookup's OK.
 const KNOWN_TYPES = new Set([
-  'navigate', 'page-shown', 'page-closed', 'set-current-row', 'filter', 'input', 'focus', 'invoke', 'validate', 'wait', 'scope', 'include',
+  'navigate', 'page-shown', 'page-closed', 'close-page', 'set-current-row', 'filter', 'input', 'focus', 'invoke', 'validate', 'wait', 'scope', 'include',
 ]);
 
 /** Problems that would make BC's engine skip or misreport steps. Empty = fine. */
