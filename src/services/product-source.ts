@@ -245,7 +245,7 @@ export function createProductSource(
     }
   }
 
-  /** True when the marker names a live process and is younger than OWNER_MAX_AGE_MS. */
+  /** True when the marker names a live process other than this one and is younger than OWNER_MAX_AGE_MS. */
   function ownerAlive(text: string | undefined): boolean {
     if (text === undefined) return false;
     try {
@@ -253,6 +253,9 @@ export function createProductSource(
       const started = Date.parse(typeof marker.startedAt === 'string' ? marker.startedAt : '');
       if (typeof marker.pid !== 'number' || Number.isNaN(started)) return false;
       if (now().getTime() - started > OWNER_MAX_AGE_MS) return false;
+      // The sweeping process passes its own runs in `runningItemIds`, so a marker with its pid is
+      // from a run before a restart: in a container the restarted watcher gets the same pid.
+      if (marker.pid === process.pid) return false;
       return isAlive(marker.pid);
     } catch {
       return false;

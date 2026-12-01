@@ -420,6 +420,14 @@ describe('product source', () => {
       expect(r.gc).toBe(true);
     });
 
+    test('a marker with the pid of the sweeping process is swept: it is from a run before a restart', async () => {
+      const marker = JSON.stringify({ pid: process.pid, startedAt: new Date(fixedNow.getTime() - 3_600_000).toISOString() });
+      const r = await sweepWith(marker, () => true);
+      expect(r.removed).toEqual([workDir]);
+      expect(r.deletedRefs).toEqual(['refs/demo/77/head', 'refs/demo/77/base']);
+      expect(r.gc).toBe(true);
+    });
+
     test('a missing or unparsable marker is swept', async () => {
       for (const marker of [undefined, 'not json', '{"startedAt":"2026-11-30T11:00:00Z"}']) {
         const r = await sweepWith(marker, () => true);
