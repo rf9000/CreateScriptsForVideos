@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { join, resolve } from 'path';
-import { existsSync } from 'fs';
+import { existsSync, readdirSync } from 'fs';
 import { checkProducts, loadProfiles, presentProducts, productByKey } from '../../src/products/profile.ts';
 
 const VALID = {
@@ -187,6 +187,15 @@ describe('worktree overlays', () => {
     for (const profile of loadProfiles('products', '/repos')) {
       if (!profile.worktreeOverlay) continue;
       expect(existsSync(resolve(profile.worktreeOverlay))).toBe(true);
+    }
+  });
+
+  test('no file sits directly in an overlay folder, so documentation never reaches a checkout', () => {
+    for (const profile of loadProfiles('products', '/repos')) {
+      if (!profile.worktreeOverlay) continue;
+      const root = resolve(profile.worktreeOverlay);
+      const loose = readdirSync(root, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
+      expect(loose).toEqual([]);
     }
   });
 });

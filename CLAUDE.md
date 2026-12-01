@@ -37,7 +37,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - `src/sdk/` — Azure DevOps REST client (WIQL queries, work item CRUD)
 - `src/server/` — internal control API for the monitor dashboard (DemoPortal sign-in)
 - `src/services/` — processor, watcher, pipeline, agent stages, continia CLI wrapper, pruner
-- `config/worktree-overlay/` — per-product files copied into a PR checkout (rulesets not in Git; see its README)
+- `config/worktree-overlay/` — per-product files copied into a PR checkout (a ruleset not in Git; see config/worktree-overlay/README.md)
 - `src/types/` — shared interfaces
 - `src/cli/` — entrypoint (`watch`, `run-once`, `test-item [--resume]`)
 - `src/video/` — demo video: recording lint, BC replay session, cosmetic staging, narration, composition

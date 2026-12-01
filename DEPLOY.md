@@ -134,12 +134,18 @@ To update the continia binary / alc / LSP plugin, replace the files under `~/too
 An item whose work item links an active pull request to `main` is built from that PR (see the README, section "Demos from a pull request"). Do these steps once on the VM.
 
 1. **PAT scope.** `AZURE_DEVOPS_PAT` in `.env.create-scripts` needs the Code (Read) scope. Without it Azure DevOps answers 401 on the Git API, and an item with a PR fails with a message that says so. Items without a PR are not affected.
-2. **Overlay files.** Banking compiles with `Banking Rulesets/.cli-ruleset.json` and `Banking Rulesets/Compiler.ruleset.json`. They are not in Git, so they cannot be baked into the image. They exist only in agent-tester's overlay folder. The image already holds `config/` (the Dockerfile has `COPY . .`), so only these two files need a route into the container. `docker-compose.yml` has a read-only bind mount for it:
+2. **Overlay files.** Banking compiles with `Banking Rulesets/.cli-ruleset.json`. It is not in Git, so it cannot be baked into the image. It exists only in agent-tester's overlay folder. (`Compiler.ruleset.json`, the ruleset for `banking-demo`, is tracked in the Continia Banking repo and needs no copying.) The image already holds `config/` (the Dockerfile has `COPY . .`), so only `.cli-ruleset.json` needs a route into the container. `docker-compose.yml` has a read-only bind mount for it:
    ```
    /home/azureuser/teams/continia-banking/agent-tester/config/worktree-overlay/banking/Banking Rulesets
      -> /app/config/worktree-overlay/banking/Banking Rulesets  (ro)
    ```
-   Check that the host folder exists and holds both files (`ls -a` shows `.cli-ruleset.json`). If agent-tester lives elsewhere, change the host side of the mount. Merge this line into the shared team compose file with the rest of the service block. The mount is a real line, not a comment. The alternative is to copy the files into this repo's overlay folder before the build; see `config/worktree-overlay/banking/README.md`.
+   The host folder was checked on 2026-12-01. It holds exactly `.cli-ruleset.json` and `continia.appsource.ruleset.json`. If agent-tester moves, change the host side of the mount. Merge this line into the shared team compose file with the rest of the service block. The mount is a real line, not a comment. The alternative is to copy the file into this repo's overlay folder before the build; see `config/worktree-overlay/README.md`.
+
+   After step 3, check the mount before the first pull request item runs:
+   ```bash
+   docker compose exec create-scripts-for-videos ls -a "/app/config/worktree-overlay/banking/Banking Rulesets"
+   ```
+   It must list `.cli-ruleset.json` and `continia.appsource.ruleset.json`. If the host folder is missing, Docker creates it empty, the listing shows nothing, and the first compile of a pull request item fails.
 3. **Deploy.** Pull, rebuild and restart as in [Deploying changes](#deploying-changes). No new volume is needed: the mirror and the checkouts live on the existing `/app/.state` volume.
 4. **First item.** The mirror is created with `git init --bare` and a configured remote, so there is no long first download. The first item with a PR fetches only its two branches.
 5. **Check.** Re-add the tag on work item #88913 while PR 63104 is open. The comment should say `Built from PR 63104 (...)`, and the recording should get past the SWIFT code lookup.
