@@ -343,6 +343,8 @@ export async function runPipeline(
     try {
       repoPath = await productSource.checkout(product, context.itemId, source);
     } catch (err) {
+      // A checkout can fail after the fetch or the owner marker; release never throws.
+      await productSource.release(product, context.itemId);
       return failed(`checkout of PR ${source.prId} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -498,7 +500,6 @@ export async function runPipeline(
           localization: config.envLocalization,
           changedFiles,
           timeoutMs: config.branchDeployTimeoutMinutes * 60_000,
-          ...(options.resume && state.deployGaps !== undefined ? { unpublishDependents: true } : {}),
         },
       );
       if (!published.ok) return fail(published.reason, published.app);

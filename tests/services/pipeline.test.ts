@@ -741,6 +741,9 @@ describe('runPipeline — pull request source', () => {
     expect(query).not.toHaveBeenCalled();
     expect(cli.createEnvironment).not.toHaveBeenCalled();
     expect(deps.discoverApps).not.toHaveBeenCalled();
+    // A checkout that failed half way (after the fetch or the owner marker) is cleaned up too.
+    expect(source.release).toHaveBeenCalledTimes(1);
+    expect(source.release.mock.calls[0]![1]).toBe(42);
   });
 
   const done = {
@@ -781,11 +784,5 @@ describe('runPipeline — pull request source', () => {
     expect(source.checkout).not.toHaveBeenCalled();
     expect(deps.publishBranchApps).not.toHaveBeenCalled();
     expect(result.source).toBeUndefined();
-  });
-
-  test('a resume after deploy republishes with unpublishDependents', async () => {
-    const { deps } = makeDeps({ saved: { ...done, source: pr, deployGaps: [] } });
-    await runPipeline(testConfig(), context, { resume: true }, deps);
-    expect(deps.publishBranchApps.mock.calls[0]![1].unpublishDependents).toBe(true);
   });
 });
