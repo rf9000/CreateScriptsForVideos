@@ -1,5 +1,5 @@
 import { describe, test, expect, mock } from 'bun:test';
-import { createContiniaCli, waitForRunning, ContiniaCliError } from '../../src/services/continia-cli.ts';
+import { createContiniaCli, waitForRunning, ContiniaCliError, TRANSIENT_RETRY_DELAYS_MS } from '../../src/services/continia-cli.ts';
 import type { ContiniaCli, EnvInfo, Exec, ExecResult } from '../../src/services/continia-cli.ts';
 import { testConfig } from '../helpers/config.ts';
 
@@ -260,6 +260,72 @@ describe('building from source', () => {
   test('deployApp throws when a zero exit has no usable JSON', async () => {
     const exec = execReturning({ stdout: 'not json' });
     await expect(createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', { cwd: '/wt' })).rejects.toThrow(ContiniaCliError);
+  });
+});
+
+describe('transient retries on a fresh environment', () => {
+  const unavailable = { exitCode: 1, stderr: 'GET https://x/symbols failed: 503 Service Temporarily Unavailable' };
+  const fast = { transientRetryDelaysMs: [0, 0, 0] };
+  const deployOk = { stdout: '[{"app":"A","compiled":true,"published":true}]' };
+
+  test('previewDependencies succeeds on the second attempt', async () => {
+    const exec = execReturning(unavailable, { stdout: '{"wouldInstall":["X"]}' });
+    expect(await createContiniaCli(testConfig(), exec, fast).previewDependencies('e1', 'a', '/r')).toEqual(['X']);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  test('downloadSymbols succeeds on the second attempt', async () => {
+    const exec = execReturning({ exitCode: 1, stderr: 'request timed out after 120000ms' }, { stdout: '{}' });
+    await createContiniaCli(testConfig(), exec, fast).downloadSymbols('e1', 'a', '/r');
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  test('deployApp repeats a deploy whose only failures are transient symbol fetches', async () => {
+    const exec = execReturning(
+      { exitCode: 1, stdout: '[{"app":"A","compiled":false,"published":false,"code":"symbol-fetch-failed","error":"503 Service Unavailable"}]' },
+      deployOk,
+    );
+    const rows = await createContiniaCli(testConfig(), exec, fast).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(rows).toEqual([{ app: 'A', compiled: true, published: true }]);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  test('deployApp repeats a transient error thrown before any JSON', async () => {
+    const exec = execReturning({ exitCode: 1, stdout: '', stderr: 'Bad Gateway' }, deployOk);
+    await createContiniaCli(testConfig(), exec, fast).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  test('a non-transient failure is not retried', async () => {
+    const compileFailed = execReturning({
+      exitCode: 1,
+      stdout: '[{"app":"A","compiled":false,"published":false,"code":"compile-failed","error":"AL0118 at 503"}]',
+    });
+    const rows = await createContiniaCli(testConfig(), compileFailed, fast).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(rows[0]!.code).toBe('compile-failed');
+    expect(compileFailed).toHaveBeenCalledTimes(1);
+
+    const notFound = execReturning({ exitCode: 1, stderr: 'app not found' });
+    await expect(createContiniaCli(testConfig(), notFound, fast).downloadSymbols('e1', 'a', '/r')).rejects.toThrow('app not found');
+    expect(notFound).toHaveBeenCalledTimes(1);
+  });
+
+  test('attempts are capped: one plus one per delay, then the last failure stands', async () => {
+    const exec = execReturning(unavailable);
+    await expect(createContiniaCli(testConfig(), exec, fast).previewDependencies('e1', 'a', '/r')).rejects.toThrow('503');
+    expect(exec).toHaveBeenCalledTimes(4);
+
+    const rowsExec = execReturning({
+      exitCode: 1,
+      stdout: '[{"app":"A","compiled":false,"published":false,"code":"symbol-fetch-failed","error":"timed out"}]',
+    });
+    const rows = await createContiniaCli(testConfig(), rowsExec, fast).deployApp('e1', '/wt/app', { cwd: '/wt' });
+    expect(rows[0]!.code).toBe('symbol-fetch-failed');
+    expect(rowsExec).toHaveBeenCalledTimes(4);
+  });
+
+  test('the default backoff is agent-tester\'s', () => {
+    expect(TRANSIENT_RETRY_DELAYS_MS).toEqual([30_000, 60_000, 120_000]);
   });
 });
 

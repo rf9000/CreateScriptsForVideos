@@ -162,6 +162,17 @@ function toDeployRow(row: Json): DeployAppResult {
   };
 }
 
+/**
+ * DemoPortal faults that say nothing about the call or the code: an HTTP timeout inside the CLI, a 5xx
+ * from the gateway, a dropped socket. Freshly booted environments answer this way for a while.
+ * Same rule as agent-tester's TRANSIENT_CLI_ERROR.
+ */
+export const TRANSIENT_CLI_ERROR =
+  /timed out|50[234]|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|ECONNRESET|ETIMEDOUT|socket hang up/i;
+
+/** Backoff for transient retries: long enough for a waking environment to start serving. */
+export const TRANSIENT_RETRY_DELAYS_MS: readonly number[] = [30_000, 60_000, 120_000];
+
 /** DemoPortal's catalogue sometimes times out on one app; a rerun skips the apps already installed. */
 const DEPS_ATTEMPTS = 3;
 const DEPS_RETRY_DELAY_MS = 15_000;
@@ -169,9 +180,39 @@ const DEPS_RETRY_DELAY_MS = 15_000;
 export function createContiniaCli(
   config: AppConfig,
   exec: Exec = defaultExec,
-  opts: { retryDelayMs?: number } = {},
+  opts: { retryDelayMs?: number; transientRetryDelaysMs?: readonly number[] } = {},
 ): ContiniaCli {
   const retryDelayMs = opts.retryDelayMs ?? DEPS_RETRY_DELAY_MS;
+  const transientRetryDelaysMs = opts.transientRetryDelaysMs ?? TRANSIENT_RETRY_DELAYS_MS;
+
+  /**
+   * Retries a call whose failure matched TRANSIENT_CLI_ERROR, or whose result `isTransientResult` calls
+   * transient. Only around calls that are safe to repeat: a dry run, a symbol download and a
+   * deploy that never got past symbol fetch. Ported from agent-tester's withTransientRetry.
+   */
+  async function withTransientRetry<T>(
+    call: () => Promise<T>,
+    isTransientResult?: (value: T) => boolean,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      let value: T | undefined;
+      let error: unknown;
+      try {
+        value = await call();
+        if (!isTransientResult?.(value)) return value;
+      } catch (err) {
+        if (!(err instanceof ContiniaCliError) || !TRANSIENT_CLI_ERROR.test(err.message)) throw err;
+        error = err;
+      }
+      const delay = transientRetryDelaysMs[attempt];
+      if (delay === undefined) {
+        if (error !== undefined) throw error;
+        return value as T;
+      }
+      await Bun.sleep(delay);
+    }
+  }
+
   /** Spawn one command and hand back the raw result, whatever the exit code. */
   async function spawnRaw(args: string[], json: boolean, cwd?: string, timeoutMs = COMMAND_TIMEOUT_MS): Promise<ExecResult> {
     const cmd = [
@@ -209,6 +250,49 @@ export function createContiniaCli(
       const preview = opts.secret ? '' : `: ${result.stdout.slice(0, 200)}`;
       throw new ContiniaCliError(`${label} returned non-JSON output${preview}`);
     }
+  }
+
+  async function deployOnce(envId: string, appDirAbs: string, opts: DeployAppOptions): Promise<DeployAppResult[]> {
+    // Naming one absolute app dir scopes the run to that app. Never --workspace-root (the
+    // CLI joins the app path onto it) and never --with-deps (recompiles dependencies).
+    // --allow-downgrade lets a branch build replace a higher baseline version.
+    const args = [
+      'deploy', envId, appDirAbs,
+      ...(opts.ruleset ? ['--ruleset', opts.ruleset] : []),
+      ...(opts.unpublishDependents ? ['--unpublish-dependents'] : []),
+      '--allow-downgrade',
+    ];
+    const label = `continia ${args.join(' ')}`;
+    // The CLI exits 1 on a failed deploy but still writes the failure JSON to stdout.
+    const result = await spawnRaw(args, true, opts.cwd, opts.timeoutMs);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(result.stdout);
+    } catch {
+      const detail = (result.stderr.trim() || result.stdout.trim()).slice(0, 500);
+      throw new ContiniaCliError(
+        result.exitCode !== 0
+          ? `${label} exited ${result.exitCode}: ${detail}`
+          : `${label} returned non-JSON output: ${result.stdout.slice(0, 200)}`,
+      );
+    }
+    if (Array.isArray(raw)) {
+      return raw.map((row) => toDeployRow(asObject(row)));
+    }
+    // A run that never reached the per-app loop emits one error object instead of an array.
+    const obj = asObject(raw);
+    const nested = obj['error'] && typeof obj['error'] === 'object' ? (obj['error'] as Json) : undefined;
+    const code = optionalString(nested ?? obj, ['code']);
+    const message = nested
+      ? optionalString(nested, ['message'])
+      : optionalString(obj, ['error', 'message']);
+    return [{
+      app: appDirAbs,
+      compiled: false,
+      published: false,
+      ...(code ? { code } : {}),
+      error: message || result.stderr.trim() || 'deploy failed without a message',
+    }];
   }
 
   function toEnvInfo(raw: unknown): EnvInfo {
@@ -275,56 +359,28 @@ export function createContiniaCli(
     },
 
     async previewDependencies(envId, appDir, cwd) {
-      const obj = asObject(await run(['deps', 'install', envId, appDir, '--dry-run'], { cwd }));
-      const would = obj['wouldInstall'];
+      const raw = await withTransientRetry(() => run(['deps', 'install', envId, appDir, '--dry-run'], { cwd }));
+      const would = asObject(raw)['wouldInstall'];
       return Array.isArray(would) ? would.filter((n): n is string => typeof n === 'string') : [];
     },
 
     async downloadSymbols(envId, appDir, cwd) {
-      await run(['deps', 'download', envId, appDir], { cwd });
+      await withTransientRetry(() => run(['deps', 'download', envId, appDir], { cwd }));
     },
 
     async deployApp(envId, appDirAbs, opts) {
-      // Naming one absolute app dir scopes the run to that app. Never --workspace-root (the
-      // CLI joins the app path onto it) and never --with-deps (recompiles dependencies).
-      // --allow-downgrade lets a branch build replace a higher baseline version.
-      const args = [
-        'deploy', envId, appDirAbs,
-        ...(opts.ruleset ? ['--ruleset', opts.ruleset] : []),
-        ...(opts.unpublishDependents ? ['--unpublish-dependents'] : []),
-        '--allow-downgrade',
-      ];
-      const label = `continia ${args.join(' ')}`;
-      // The CLI exits 1 on a failed deploy but still writes the failure JSON to stdout.
-      const result = await spawnRaw(args, true, opts.cwd, opts.timeoutMs);
-      let raw: unknown;
-      try {
-        raw = JSON.parse(result.stdout);
-      } catch {
-        const detail = (result.stderr.trim() || result.stdout.trim()).slice(0, 500);
-        throw new ContiniaCliError(
-          result.exitCode !== 0
-            ? `${label} exited ${result.exitCode}: ${detail}`
-            : `${label} returned non-JSON output: ${result.stdout.slice(0, 200)}`,
-        );
-      }
-      if (Array.isArray(raw)) {
-        return raw.map((row) => toDeployRow(asObject(row)));
-      }
-      // A run that never reached the per-app loop emits one error object instead of an array.
-      const obj = asObject(raw);
-      const nested = obj['error'] && typeof obj['error'] === 'object' ? (obj['error'] as Json) : undefined;
-      const code = optionalString(nested ?? obj, ['code']);
-      const message = nested
-        ? optionalString(nested, ['message'])
-        : optionalString(obj, ['error', 'message']);
-      return [{
-        app: appDirAbs,
-        compiled: false,
-        published: false,
-        ...(code ? { code } : {}),
-        error: message || result.stderr.trim() || 'deploy failed without a message',
-      }];
+      // A deploy whose only failures are symbol fetches the environment answered with a transient error
+      // never compiled or published anything, so repeating it is safe. Any other red row is a real result.
+      return withTransientRetry(
+        () => deployOnce(envId, appDirAbs, opts),
+        (rows) => {
+          const failed = rows.filter((r) => !(r.compiled && r.published));
+          return (
+            failed.length > 0 &&
+            failed.every((r) => r.code === 'symbol-fetch-failed' && TRANSIENT_CLI_ERROR.test(String(r.error ?? '')))
+          );
+        },
+      );
     },
 
     async listApps(envId) {
