@@ -741,6 +741,21 @@ describe('processItem — pull request source', () => {
     expect(calls(deps.selectSource)[0]![2]).toBe(relations);
   });
 
+  test('relations are not fetched when PR_BRANCH_DEMOS is off', async () => {
+    const deps = makeDeps();
+    const result = await processItem(mockConfig({ prBranchDemos: false }), mockWorkItem(), deps);
+    expect(result.processed).toBe(true);
+    expect(deps.fetchItem).not.toHaveBeenCalled();
+  });
+
+  test('relations are not fetched when the product has no adoRepository', async () => {
+    const products = testProducts().map((p) => ({ ...p, adoRepository: undefined }));
+    const deps = makeDeps();
+    const result = await processItem(mockConfig({ products }), mockWorkItem(), deps);
+    expect(result.processed).toBe(true);
+    expect(deps.fetchItem).not.toHaveBeenCalled();
+  });
+
   test('an item with relations is not fetched again', async () => {
     const deps = makeDeps();
     await processItem(mockConfig(), mockWorkItem({ relations }), deps);
@@ -844,12 +859,20 @@ describe('processItem — pull request source', () => {
   });
 
   test('the tracked job carries sourceRef for a PR item and none for main', async () => {
-    const withPr = prDeps();
-    await processItem(mockConfig(), mockWorkItem({ relations }), withPr);
-    expect(calls(withPr.trackJob)[0]![1]).toMatchObject({ sourceRef: 'pr:63104@1a2b3c4d' });
+    // The job object is mutated after selection, so copy it at call time.
+    const snapshots = (deps: ProcessorDeps) => (deps.trackJob as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    const track = (seen: Record<string, unknown>[]) =>
+      mock((_c: AppConfig, item: Record<string, unknown>) => { seen.push({ ...item }); }) as unknown as ProcessorDeps['trackJob'];
 
-    const onMain = makeDeps();
+    const prSeen: Record<string, unknown>[] = [];
+    const withPr = prDeps({ trackJob: track(prSeen) });
+    await processItem(mockConfig(), mockWorkItem({ relations }), withPr);
+    expect(snapshots(withPr).length).toBeGreaterThan(0);
+    expect(prSeen[0]).toMatchObject({ sourceRef: 'pr:63104@1a2b3c4d' });
+
+    const mainSeen: Record<string, unknown>[] = [];
+    const onMain = makeDeps({ trackJob: track(mainSeen) });
     await processItem(mockConfig(), mockWorkItem({ relations }), onMain);
-    expect(calls(onMain.trackJob)[0]![1]).not.toHaveProperty('sourceRef');
+    expect(mainSeen[0]).not.toHaveProperty('sourceRef');
   });
 });

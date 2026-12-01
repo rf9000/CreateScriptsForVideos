@@ -369,8 +369,11 @@ async function runItem(
     }
 
     // The watcher's batch has no relations; a local brief states its (empty) links and skips this.
+    // Without the switch or a repository no PR can be used, so the lookup (and its failure mode) is skipped.
     let relations = item.relations;
-    if (relations === undefined) relations = (await deps.fetchItem(config, item.id)).relations;
+    if (relations === undefined && config.prBranchDemos && product!.adoRepository) {
+      relations = (await deps.fetchItem(config, item.id)).relations;
+    }
     let selection: SourceSelection;
     try {
       selection = await deps.selectSource(config, product!, relations);
