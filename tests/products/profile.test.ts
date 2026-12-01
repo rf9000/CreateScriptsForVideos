@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { join, resolve } from 'path';
+import { existsSync } from 'fs';
 import { checkProducts, loadProfiles, presentProducts, productByKey } from '../../src/products/profile.ts';
 
 const VALID = {
@@ -178,5 +179,14 @@ describe('checkProducts', () => {
 
   test('throws when there are no products at all', () => {
     expect(() => checkProducts([], () => true, () => {})).toThrow(/no product profiles/);
+  });
+});
+
+describe('worktree overlays', () => {
+  test('every profile points at an overlay folder that exists in the repo', () => {
+    for (const profile of loadProfiles('products', '/repos')) {
+      if (!profile.worktreeOverlay) continue;
+      expect(existsSync(resolve(profile.worktreeOverlay))).toBe(true);
+    }
   });
 });

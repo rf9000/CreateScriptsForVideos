@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-CreateScriptsForVideos watches Azure DevOps for work items tagged `create script` and turns each one into a complete demo package for a Continia product feature (Banking today; see `products/`): a Markdown recording script, a demo-data PTE (AL extension), and a running Business Central environment with everything published. `src/services/pipeline.ts` runs each item through generate, validate, provision, activate, deploy and verify. Generate, validate and deploy are separate agent sessions (prompts in `prompts/`, skills in `.claude/skills/`), each with its own model and limits. The environment steps are plain code against the continia CLI.
+CreateScriptsForVideos watches Azure DevOps for work items tagged `create script` and turns each one into a complete demo package for a Continia product feature (Banking today; see `products/`): a Markdown recording script, a demo-data PTE (AL extension), and a running Business Central environment with everything published. `src/services/pipeline.ts` runs each item through generate, validate, provision, activate, deploy and verify; an item with a pull request gets a `branch` step before deploy. Generate, validate and deploy are separate agent sessions (prompts in `prompts/`, skills in `.claude/skills/`), each with its own model and limits. The environment steps are plain code against the continia CLI.
 
 ## Architecture
 
@@ -20,6 +20,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - **Staged pipeline** — per-stage model, effort and limits; structured output via JSON schema; resumable via `pipeline-state.json`
 - **Tag-driven discovery** — WIQL narrows to candidates by tag substring + the products' area paths; exact tag match in code
 - **Product profiles** — `products/<key>.json` holds what differs per product (area paths, repo, identity, activation, country apps); the item's area path selects one, and pipeline code reads the profile, never a product constant
+- **PR branch demos** — an item that links an active PR to `main` is built from the PR head commit: `src/services/product-source.ts` keeps a bare mirror and a detached checkout per item under `STATE_DIR`, and the `branch` stage publishes the changed apps. `PR_BRANCH_DEMOS=false` turns it off; an unreadable PR fails the item, never falls back to `main`
 
 ## Commands
 
@@ -36,6 +37,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - `src/sdk/` — Azure DevOps REST client (WIQL queries, work item CRUD)
 - `src/server/` — internal control API for the monitor dashboard (DemoPortal sign-in)
 - `src/services/` — processor, watcher, pipeline, agent stages, continia CLI wrapper, pruner
+- `config/worktree-overlay/` — per-product files copied into a PR checkout (rulesets not in Git; see its README)
 - `src/types/` — shared interfaces
 - `src/cli/` — entrypoint (`watch`, `run-once`, `test-item [--resume]`)
 - `src/video/` — demo video: recording lint, BC replay session, cosmetic staging, narration, composition

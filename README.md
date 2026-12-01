@@ -34,6 +34,21 @@ What differs between products lives in a product profile, one JSON file per prod
 
 To add a product: add `products/<key>.json`, clone its repo under `PRODUCT_REPOS_DIR`, and mount it in the compose file. Products without an internal-access identity, and products that need another product installed first, are rejected for now with a clear error; support for them is planned in the design.
 
+### Demos from a pull request
+
+A feature is often demoed before it is merged. When the work item links an active pull request that targets `main` in the product's repository (`adoRepository` in the profile), the pipeline builds the demo from that PR instead of from `main`.
+
+- The agents read the PR head commit, in a checkout of their own. The head commit is pinned at the start of the run, even if the branch moves.
+- A new `branch` step runs between Activate and Deploy. It compiles and publishes the country app and every app that owns a changed file, with their in-repo dependencies, from the checkout. Test apps (`testAppSubPaths`) are never published. For a PR item the country app does not come from DemoPortal.
+- Several active PRs: the highest id wins, and the comment names the others. A PR to another branch is named and not used. No active PR: the item uses `main`, as before.
+- If a PR cannot be read, the item fails. It does not fall back to `main`. A 401 or 403 means the PAT needs the Code (Read) scope.
+- The comment says `Built from PR <id> (<branch>, commit <8 chars>).` The ledger line gets `sourceRef` (`pr:<id>@<8 chars>`), and the job board shows it.
+- To build again from newer commits, re-add the tag. `--resume` reuses the commit saved in `pipeline-state.json`. `test-item --brief` has no work item links and always uses `main`.
+
+The checkout lives under `STATE_DIR`: a bare mirror at `repos/<repoDir>.git` and one checkout per running item at `work/<itemId>/repo`. The mirror is created with `git init`, not a clone. The first item fetches only the two branches of its PR. The checkout is removed after each item, whether it succeeded or failed. At the start of each poll cycle the watcher prunes leftovers from a crash, and once a week it runs `git gc` on the mirror. Expect about 270 MB per product repo at rest and about 700 MB while one item runs. The shared read-only clone under `PRODUCT_REPOS_DIR` is never touched.
+
+Settings: `PR_BRANCH_DEMOS` (default `true`; `false` turns the feature off), `BRANCH_DEPLOY_TIMEOUT_MINUTES` (default `45`) and `STATE_DIR`. The profile fields are `adoRepository`, `testAppSubPaths`, `worktreeOverlay`, `rulesetSubPath` and `rulesetOverrides`. The overlay folder carries the ruleset files that are not in Git; see [config/worktree-overlay/banking/README.md](config/worktree-overlay/banking/README.md). Roll-out steps are in [DEPLOY.md](DEPLOY.md#demos-from-a-pull-request). The reasons behind the design are in [the design](docs/superpowers/specs/2026-11-30-pr-branch-demo-design.md).
+
 ## Getting started
 
 ```bash

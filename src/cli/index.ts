@@ -60,6 +60,9 @@ Environment variables:
   PTE_OUTPUT_DIR            Writable dir for the generated PTE (default: WORKSPACE_OUTPUT_DIR)
   LSP_PLUGIN_PATH           Local path to the LSP plugin loaded into the agent
   POLL_INTERVAL_MINUTES     Polling interval (default: 5)
+  PR_BRANCH_DEMOS           Build items with an active pull request from the PR head commit (default: true; false = always main)
+  BRANCH_DEPLOY_TIMEOUT_MINUTES Max minutes for the branch stage that publishes the PR's apps (default: 45)
+  STATE_DIR                 Ledger, job board, PR mirror and checkouts (default: .state)
   WATCH_CONCURRENCY         Max items processed in parallel per cycle (default: 1; >1 unverified — skills may contend on shared repo state)
   CLAUDE_MODEL              Default model for every agent stage (default: claude-sonnet-4-6)
   CLAUDE_EFFORT             Default effort for every agent stage: low|medium|high|xhigh|max (default: model default)

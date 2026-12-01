@@ -129,6 +129,25 @@ docker compose up -d create-scripts-for-videos
 To update the continia binary / alc / LSP plugin, replace the files under `~/tools/` and
 `docker compose restart create-scripts-for-videos` (no rebuild — they're mounted).
 
+## Demos from a pull request
+
+An item whose work item links an active pull request to `main` is built from that PR (see the README, section "Demos from a pull request"). Do these steps once on the VM.
+
+1. **PAT scope.** `AZURE_DEVOPS_PAT` in `.env.create-scripts` needs the Code (Read) scope. Without it Azure DevOps answers 401 on the Git API, and an item with a PR fails with a message that says so. Items without a PR are not affected.
+2. **Overlay files.** Banking compiles with `Banking Rulesets/.cli-ruleset.json` and `Banking Rulesets/Compiler.ruleset.json`. They are not in Git, so they cannot be baked into the image. They exist only in agent-tester's overlay folder. The image already holds `config/` (the Dockerfile has `COPY . .`), so only these two files need a route into the container. `docker-compose.yml` has a read-only bind mount for it:
+   ```
+   /home/azureuser/teams/continia-banking/agent-tester/config/worktree-overlay/banking/Banking Rulesets
+     -> /app/config/worktree-overlay/banking/Banking Rulesets  (ro)
+   ```
+   Check that the host folder exists and holds both files (`ls -a` shows `.cli-ruleset.json`). If agent-tester lives elsewhere, change the host side of the mount. Merge this line into the shared team compose file with the rest of the service block. The mount is a real line, not a comment. The alternative is to copy the files into this repo's overlay folder before the build; see `config/worktree-overlay/banking/README.md`.
+3. **Deploy.** Pull, rebuild and restart as in [Deploying changes](#deploying-changes). No new volume is needed: the mirror and the checkouts live on the existing `/app/.state` volume.
+4. **First item.** The mirror is created with `git init --bare` and a configured remote, so there is no long first download. The first item with a PR fetches only its two branches.
+5. **Check.** Re-add the tag on work item #88913 while PR 63104 is open. The comment should say `Built from PR 63104 (...)`, and the recording should get past the SWIFT code lookup.
+
+Disk use. About 270 MB per product repo at rest, and about 700 MB while one item runs. The VM disk was 80% full on 2026-11-30 (26 GB free), so watch `docker system df` and the size of `/app/.state/repos`. The checkout of each item is removed when the item ends, even on failure. After a crash, the next poll cycle prunes what was left. Once a week the watcher runs `git gc` on the mirror.
+
+Switch. Set `PR_BRANCH_DEMOS=false` in `.env.create-scripts` and run `docker compose up -d create-scripts-for-videos`. Every item then uses `main` and no PR is looked up. `BRANCH_DEPLOY_TIMEOUT_MINUTES` (default 45) limits the `branch` step. The step takes clearly longer than the catalogue install, because it builds about eight apps.
+
 ## After a VM restart / troubleshooting
 
 Identical to the investigate tool — see its README sections
@@ -158,7 +177,7 @@ same way here.
   across retags). A failed run also gets `reason` (first line) and `error` (full message, capped
   at 8000 characters). Dry runs (`test-item`) record nothing. The dashboard reads this file for
   the processed list and the full history. `/app/.state/jobs.json` holds the items in flight and
-  the step each is on (profile, generate, validate, provision, activate, deploy, verify, recording,
+  the step each is on (profile, generate, validate, provision, activate, branch, deploy, verify, recording,
   video, deliver), for the dashboard's stage chips. The monitor reads both files from inside the
   container through docker-socket-proxy, so no volume needs mounting into it.
 - **Resuming a failed item:** each item's output folder holds `pipeline-state.json` (no
