@@ -772,6 +772,12 @@ describe('getPullRequest', () => {
     );
   });
 
+  test('a pull request without a head commit says so', async () => {
+    const { lastMergeSourceCommit: _, ...noHead } = body;
+    setMockFetch(noHead);
+    await expect(getPullRequest(mockConfig(), 63104)).rejects.toThrow('pull request 63104 has no head commit yet');
+  });
+
   test('a 401 rejects with status 401', async () => {
     setMockFetch({ message: 'nope' }, 401, 'Unauthorized');
     try {

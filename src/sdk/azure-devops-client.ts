@@ -352,7 +352,8 @@ interface PullRequestResponse {
   sourceRefName: string;
   targetRefName: string;
   repository: { name: string };
-  lastMergeSourceCommit: { commitId: string };
+  /** Absent until Azure DevOps has computed the PR's first merge. */
+  lastMergeSourceCommit?: { commitId: string };
 }
 
 /** Read a pull request. Organisation level: the id alone identifies it. */
@@ -361,13 +362,15 @@ export async function getPullRequest(config: AppConfig, id: number): Promise<Pul
     config,
     `/_apis/git/pullrequests/${id}?api-version=7.0`,
   );
+  const headCommit = data.lastMergeSourceCommit?.commitId;
+  if (!headCommit) throw new Error(`pull request ${id} has no head commit yet`);
   return {
     id: data.pullRequestId,
     status: data.status,
     sourceRefName: data.sourceRefName,
     targetRefName: data.targetRefName,
     repositoryName: data.repository.name,
-    headCommit: data.lastMergeSourceCommit.commitId,
+    headCommit,
   };
 }
 
