@@ -147,10 +147,10 @@ An item whose work item links an active pull request to `main` is built from tha
    ```
    It must list `.cli-ruleset.json` and `continia.appsource.ruleset.json`. If the host folder is missing, Docker creates it empty, the listing shows nothing, and the first compile of a pull request item fails.
 3. **Deploy.** Pull, rebuild and restart as in [Deploying changes](#deploying-changes). No new volume is needed: the mirror and the checkouts live on the existing `/app/.state` volume.
-4. **First item.** The mirror is created with `git init --bare` and a configured remote, so there is no long first download. The first item with a PR fetches only its two branches.
+4. **First item.** The mirror is created with `git init --bare` and a configured remote, so there is no long first download. The first item with a PR fetches only its two branches; the target branch stays in the mirror for the next items.
 5. **Check.** Re-add the tag on work item #88913 while PR 63104 is open. The comment should say `Built from PR 63104 (...)`, and the recording should get past the SWIFT code lookup.
 
-Disk use. About 270 MB per product repo at rest, and about 700 MB while one item runs. The VM disk was 80% full on 2026-11-30 (26 GB free), so watch `docker system df` and the size of `/app/.state/repos`. The checkout of each item is removed when the item ends, even on failure. After a crash, the next poll cycle prunes what was left. Once a week the watcher runs `git gc` on the mirror.
+Disk use (estimates). About 270 MB per product repo at rest: the mirror keeps the history of `main` in `refs/mirror/main` between items, so each later item downloads only new commits. Add about 250 MB for each item that is running (its checkout). The VM disk was 80% full on 2026-11-30 (26 GB free), so watch `docker system df` and the size of `/app/.state/repos`. The checkout of each item is removed when the item ends, even on failure. After a crash, the next poll cycle prunes what was left. Once a week the watcher runs `git gc` on the mirror.
 
 Switch. Set `PR_BRANCH_DEMOS=false` in `.env.create-scripts` and run `docker compose up -d create-scripts-for-videos`. Every item then uses `main` and no PR is looked up. `BRANCH_DEPLOY_TIMEOUT_MINUTES` (default 45) limits the `branch` step. The step takes clearly longer than the catalogue install, because it builds about eight apps.
 

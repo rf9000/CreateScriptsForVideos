@@ -89,6 +89,16 @@ function defaultRemoteUrl(config: AppConfig, product: ProductProfile): string {
 
 const headRef = (itemId: number) => `refs/demo/${itemId}/head`;
 const baseRef = (itemId: number) => `refs/demo/${itemId}/base`;
+/** Kept across items (release and sweep leave it), so a fetch negotiates from it and receives only new objects. */
+const mirrorRef = (branch: string) => `refs/mirror/${branch}`;
+
+/** The target branch, into the item's base ref and into the persistent mirror ref. */
+function targetRefspecs(itemId: number, source: PrSource): string[] {
+  return [
+    `+refs/heads/${source.targetBranch}:${baseRef(itemId)}`,
+    `+refs/heads/${source.targetBranch}:${mirrorRef(source.targetBranch)}`,
+  ];
+}
 
 /** One git call at a time per mirror, across every ProductSource instance in the process. */
 const chains = new Map<string, Promise<unknown>>();
@@ -194,7 +204,7 @@ export function createProductSource(
             '--no-tags',
             'origin',
             `+refs/heads/${source.sourceBranch}:${headRef(itemId)}`,
-            `+refs/heads/${source.targetBranch}:${baseRef(itemId)}`,
+            ...targetRefspecs(itemId, source),
           ],
           mirror,
         );

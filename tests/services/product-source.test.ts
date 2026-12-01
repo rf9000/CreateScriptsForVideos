@@ -149,6 +149,7 @@ describe('product source', () => {
       'git', 'fetch', '--no-tags', 'origin',
       '+refs/heads/Userstory/RF/Bank Code#1:refs/demo/5/head',
       '+refs/heads/main:refs/demo/5/base',
+      '+refs/heads/main:refs/mirror/main',
     ]);
     const add = calls.find((c) => c.cmd[1] === 'worktree' && c.cmd[2] === 'add')!;
     expect(add.cmd).toEqual(['git', 'worktree', 'add', '--detach', workPath(config, 5), source.headCommit]);
