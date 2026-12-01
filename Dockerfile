@@ -67,7 +67,8 @@ ENV PATH="/opt/continia:/home/claude/.local/bin:$PATH" \
 # --- AL compiler (alc) ----------------------------------------------------------
 # `continia compile` / `continia deploy` need a Linux `alc`. Provisioned by mounting the
 # AL Language extension's `bin/` from the host (see DEPLOY.md / docker-compose.yml) and
-# setting CONTINIA_ALC_PATH=/opt/al/bin/linux/alc. The whole bin/ is mounted so the
+# setting CONTINIA_ALC_PATH=/opt/al/bin/alc (plus the .NET runtime mount and DOTNET_ROOT
+# from 18.1 on). The whole bin/ is mounted so the
 # analyzer DLLs in bin/Analyzers/ resolve relative to alc. libicu (above) is its runtime dep.
 
 # Persist generated output, the run ledger (.state/cost-ledger.jsonl, read by the

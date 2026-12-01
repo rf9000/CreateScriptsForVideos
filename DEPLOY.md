@@ -28,7 +28,8 @@ This mirrors the investigate tool's deployment. The differences, all because thi
 ```
 ~/repos/continia-banking/                         # cloned once, mounted :ro (shared with investigate)
 ~/tools/continia-linux                            # the linux CLI binary (chmod +x)
-~/tools/al/al-ext/extension/bin/                  # AL compiler: linux/alc + Analyzers/ (from the .vsix)
+~/tools/al/al-ext-18.1/extension/bin/             # AL compiler 18.1: alc + analyzers (from the .vsix)
+~/tools/dotnet10/                                 # .NET 10 runtime for alc (shared with devops-coder)
 ~/tools/claude-code-lsps/al-language-server-go-linux/   # AL language-server plugin (linux)
 ~/teams/continia-banking/
   docker-compose.yml                              # shared; add the create-scripts-for-videos service
@@ -83,7 +84,12 @@ This mirrors the investigate tool's deployment. The differences, all because thi
 `continia compile` / `continia deploy` need a Linux `alc`. Resolution order (from the
 `continia-deploy` skill): `CONTINIA_ALC_PATH` → AL VS Code extension's bundled alc →
 `altool`'s `al compile` (analyzers may not load in that fallback). We supply our own via
-`CONTINIA_ALC_PATH`, pinned to the version the dev machines use (`18.0.2293710`):
+`CONTINIA_ALC_PATH`. Use the version the other agents on the VM use (`18.1.2842859` on
+2026-12-01, in `~/tools/al/al-ext-18.1`): a demo from a pull request compiles the product
+itself, and an older compiler fails on newer runtime features (`18.0.2293710` does not know
+`Record.IsDirty`, which Banking uses). The commands below show the layout for `18.0.2293710`;
+from 18.1 on `alc` sits directly in `bin/` and needs the .NET 10 runtime, which the VM keeps in
+`~/tools/dotnet10`:
 
 ```bash
 mkdir -p ~/tools/al && cd ~/tools/al
@@ -98,8 +104,10 @@ al-ext/extension/bin/linux/alc --version   # sanity on the host
 `alc` is a .NET app; its runtime dep `libicu` is installed in the Dockerfile so it also runs
 inside the container. The whole `bin/` is mounted (`/opt/al/bin`) so the `Analyzers/` DLLs
 resolve relative to `alc`. Mount + env are in `docker-compose.yml`:
-`/home/azureuser/tools/al/al-ext/extension/bin:/opt/al/bin:ro` and
-`CONTINIA_ALC_PATH=/opt/al/bin/linux/alc`.
+`/home/azureuser/tools/al/al-ext-18.1/extension/bin:/opt/al/bin:ro`,
+`/home/azureuser/tools/dotnet10:/usr/share/dotnet:ro`, `CONTINIA_ALC_PATH=/opt/al/bin/alc` and
+`DOTNET_ROOT=/usr/share/dotnet`. Check it with
+`docker compose exec create-scripts-for-videos sh -c '"$CONTINIA_ALC_PATH" | head -1'`.
 
 ## AL language-server plugin
 

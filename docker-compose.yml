@@ -14,7 +14,8 @@ services:
       PRODUCT_REPOS_DIR: /repos            # every product repo is mounted under here (see volumes)
       WORKSPACE_OUTPUT_DIR: /app/output
       PTE_OUTPUT_DIR: /app/output          # MUST be writable and NOT inside a product repo
-      CONTINIA_ALC_PATH: /opt/al/bin/linux/alc
+      CONTINIA_ALC_PATH: /opt/al/bin/alc
+      DOTNET_ROOT: /usr/share/dotnet       # alc 18.1 needs the .NET 10 runtime (mounted below)
       LSP_PLUGIN_PATH: /opt/al-lsp-plugin
       # Dashboard sign-in (CONTINIA_AUTH_METHOD=azure-ad): the monitor's compose override sets
       # CONTROL_PORT=8080 and joins this service to its internal agent-control network.
@@ -29,8 +30,11 @@ services:
       # - "/home/azureuser/repos/Document Capture - Extensions:/repos/Document Capture - Extensions:ro"
       # continia CLI (linux build), provisioned on the host (chmod +x there)
       - /home/azureuser/tools/continia-linux:/opt/continia/continia:ro
-      # AL compiler: the AL extension's bin/ (pinned 18.0.2293710); whole dir so Analyzers/ resolve
-      - /home/azureuser/tools/al/al-ext/extension/bin:/opt/al/bin:ro
+      # AL compiler: the AL extension's bin/ (18.1.2842859, the one devops-coder and agent-tester
+      # use); whole dir so the analyzers resolve. A PR demo compiles the product itself, so the
+      # compiler must know the product's runtime (18.0.2293710 fails on Record.IsDirty).
+      - /home/azureuser/tools/al/al-ext-18.1/extension/bin:/opt/al/bin:ro
+      - /home/azureuser/tools/dotnet10:/usr/share/dotnet:ro
       # AL language-server plugin (linux variant of al-language-server from claude-code-lsps)
       - /home/azureuser/tools/claude-code-lsps/al-language-server-go-linux:/opt/al-lsp-plugin:ro
       # Demos from a pull request: the one ruleset file that is not in Git (.cli-ruleset.json).
