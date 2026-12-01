@@ -186,6 +186,47 @@ describe('product source', () => {
     expect((error as Error).message).not.toContain('warn');
   });
 
+  describe('a source branch that is gone (merged PR, branch deleted)', () => {
+    const gone = { exitCode: 128, stderr: 'fatal: couldn\'t find remote ref refs/heads/Userstory/RF/Bank Code#1\n' };
+
+    test('fetches the head commit itself and points the head ref at it', async () => {
+      const { run, calls } = fakeRun((cmd) => (cmd[1] === 'fetch' && cmd[4]!.startsWith('+refs/heads/Userstory') ? gone : {}));
+      const { io } = fakeIo({ dirs: [mirror] });
+      const path = await createProductSource(config, run, io).checkout(product, 5, source);
+      expect(path).toBe(workPath(config, 5));
+      const fetches = calls.filter((c) => c.cmd[1] === 'fetch').map((c) => c.cmd);
+      expect(fetches[1]).toEqual([
+        'git', 'fetch', '--no-tags', 'origin', source.headCommit,
+        '+refs/heads/main:refs/demo/5/base',
+        '+refs/heads/main:refs/mirror/main',
+      ]);
+      const updateIdx = calls.findIndex((c) => c.cmd[1] === 'update-ref');
+      expect(calls[updateIdx]!.cmd).toEqual(['git', 'update-ref', 'refs/demo/5/head', source.headCommit]);
+      expect(updateIdx).toBeLessThan(calls.findIndex((c) => c.cmd[2] === 'add'));
+    });
+
+    test('fails with a clear message when the commit cannot be fetched either', async () => {
+      const { run, calls } = fakeRun((cmd) =>
+        cmd[1] === 'fetch' ? (cmd[4] === source.headCommit ? { exitCode: 128, stderr: 'fatal: not our ref' } : gone) : {},
+      );
+      const { io } = fakeIo({ dirs: [mirror] });
+      await expect(createProductSource(config, run, io).checkout(product, 5, source)).rejects.toThrow(
+        'PR 63200 branch Userstory/RF/Bank Code#1 is gone and commit abcdef12 cannot be fetched; run the item again without --resume',
+      );
+      expect(calls.filter((c) => c.cmd[1] === 'fetch')).toHaveLength(2);
+      expect(calls.some((c) => c.cmd[1] === 'update-ref' || c.cmd[2] === 'add')).toBe(false);
+    });
+
+    test('another fetch failure is not retried by commit', async () => {
+      const { run, calls } = fakeRun((cmd) => (cmd[1] === 'fetch' ? { exitCode: 128, stderr: 'fatal: Authentication failed' } : {}));
+      const { io } = fakeIo({ dirs: [mirror] });
+      await expect(createProductSource(config, run, io).checkout(product, 5, source)).rejects.toThrow(
+        'git fetch failed: fatal: Authentication failed',
+      );
+      expect(calls.filter((c) => c.cmd[1] === 'fetch')).toHaveLength(1);
+    });
+  });
+
   test('a head commit that is no longer an ancestor fails', async () => {
     const { run, calls } = fakeRun((cmd) => (cmd[2] === '--is-ancestor' ? { exitCode: 1 } : {}));
     const { io } = fakeIo({ dirs: [mirror] });

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { ProductProfile } from '../products/profile.ts';
 import type { AppConfig } from '../types/index.ts';
 import { runProcess } from './process-runner.ts';
-import type { Env, RunProcess } from './process-runner.ts';
+import type { Env, ProcessResult, RunProcess } from './process-runner.ts';
 import type { PrSource } from './source-ref.ts';
 
 export interface ProductSource {
@@ -170,14 +170,48 @@ export function createProductSource(
     return result;
   }
 
+  /** The error of a failed git call, or undefined when it succeeded. */
+  function gitError(args: string[], result: ProcessResult): Error | undefined {
+    if (result.timedOut) return new Error(`git ${subcommand(args)} timed out after 10 minutes`);
+    if (result.exitCode === 0) return undefined;
+    const lines = scrub(result.stderr).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return new Error(`git ${subcommand(args)} failed: ${lines[lines.length - 1] ?? `exit code ${result.exitCode}`}`);
+  }
+
   async function git(args: string[], cwd: string): Promise<string> {
     const result = await gitRaw(args, cwd);
-    if (result.timedOut) throw new Error(`git ${subcommand(args)} timed out after 10 minutes`);
-    if (result.exitCode !== 0) {
-      const lines = scrub(result.stderr).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      throw new Error(`git ${subcommand(args)} failed: ${lines[lines.length - 1] ?? `exit code ${result.exitCode}`}`);
-    }
+    const error = gitError(args, result);
+    if (error) throw error;
     return result.stdout;
+  }
+
+  /**
+   * Fetches the PR's branches. When the source branch is gone (a completed PR whose branch was deleted),
+   * fetches the head commit itself instead and points the head ref at it.
+   */
+  async function fetchSource(mirror: string, itemId: number, source: PrSource): Promise<void> {
+    const args = [
+      'fetch',
+      '--no-tags',
+      'origin',
+      `+refs/heads/${source.sourceBranch}:${headRef(itemId)}`,
+      ...targetRefspecs(itemId, source),
+    ];
+    const result = await gitRaw(args, mirror);
+    const error = gitError(args, result);
+    if (!error) return;
+    const branchGone =
+      !result.timedOut &&
+      result.stderr.toLowerCase().includes(`couldn't find remote ref refs/heads/${source.sourceBranch}`.toLowerCase());
+    if (!branchGone) throw error;
+    try {
+      await git(['fetch', '--no-tags', 'origin', source.headCommit, ...targetRefspecs(itemId, source)], mirror);
+    } catch {
+      throw new Error(
+        `PR ${source.prId} branch ${source.sourceBranch} is gone and commit ${source.headCommit.slice(0, 8)} cannot be fetched; run the item again without --resume`,
+      );
+    }
+    await git(['update-ref', headRef(itemId), source.headCommit], mirror);
   }
 
   async function ensureMirror(product: ProductProfile): Promise<string> {
@@ -247,16 +281,7 @@ export function createProductSource(
       const mirror = mirrorPath(config, product);
       return serialised(mirror, async () => {
         await ensureMirror(product);
-        await git(
-          [
-            'fetch',
-            '--no-tags',
-            'origin',
-            `+refs/heads/${source.sourceBranch}:${headRef(itemId)}`,
-            ...targetRefspecs(itemId, source),
-          ],
-          mirror,
-        );
+        await fetchSource(mirror, itemId, source);
         const ancestor = await gitRaw(['merge-base', '--is-ancestor', source.headCommit, headRef(itemId)], mirror);
         if (ancestor.timedOut) throw new Error('git merge-base timed out after 10 minutes');
         if (ancestor.exitCode !== 0) {
