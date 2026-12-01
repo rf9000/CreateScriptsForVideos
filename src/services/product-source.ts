@@ -300,6 +300,12 @@ export function createProductSource(
         );
         await git(['worktree', 'add', '--detach', worktree, source.headCommit], mirror);
         await applyOverlay(product, worktree);
+        // A missing host folder becomes an empty bind mount: fail here, not at the first compile.
+        for (const rel of [product.rulesetSubPath, ...Object.values(product.rulesetOverrides)]) {
+          if (rel && !(await io.exists(join(worktree, rel)))) {
+            throw new Error(`ruleset not found in the checkout: ${rel} (is the worktree overlay mounted?)`);
+          }
+        }
         return worktree;
       });
     },

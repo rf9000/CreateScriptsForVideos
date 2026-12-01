@@ -8,7 +8,14 @@ import { testConfig } from '../helpers/config.ts';
 import { testProducts } from '../helpers/products.ts';
 
 const config = testConfig({ stateDir: 'state' });
-const product = { ...testProducts().find((p) => p.adoRepository)!, adoRepository: 'Continia Banking', worktreeOverlay: undefined };
+const banking = testProducts().find((p) => p.adoRepository)!;
+const product = {
+  ...banking,
+  adoRepository: 'Continia Banking',
+  worktreeOverlay: undefined,
+  rulesetSubPath: undefined,
+  rulesetOverrides: {},
+};
 const source: PrSource = { prId: 63200, sourceBranch: 'Userstory/RF/Bank Code#1', targetBranch: 'main', headCommit: 'abcdef1234567890' };
 const mirror = mirrorPath(config, product);
 const ok: ProcessResult = { exitCode: 0, stdout: '', stderr: '' };
@@ -253,6 +260,41 @@ describe('product source', () => {
     await expect(createProductSource(config, run, missing.io).checkout(overlayProduct, 3, source)).rejects.toThrow(
       `worktree overlay not found: ${overlayDir}`,
     );
+  });
+
+  describe('the rulesets must be in the checkout after the overlay', () => {
+    const rulesetProduct = {
+      ...product,
+      worktreeOverlay: 'overlay',
+      rulesetSubPath: 'Banking Rulesets/.cli-ruleset.json',
+      rulesetOverrides: { 'banking-demo': 'Banking Rulesets/Compiler.ruleset.json' },
+    };
+    const overlayDir = resolve('overlay');
+    const worktree = workPath(config, 3);
+    const tracked = { [resolve(worktree, 'Banking Rulesets/Compiler.ruleset.json')]: '{}' };
+
+    test('a ruleset the overlay brings and a tracked override pass', async () => {
+      const fs = fakeIo({
+        dirs: [mirror, overlayDir],
+        files: tracked,
+        listing: { [overlayDir]: ['Banking Rulesets/.cli-ruleset.json'] },
+      });
+      await expect(createProductSource(config, fakeRun().run, fs.io).checkout(rulesetProduct, 3, source)).resolves.toBe(worktree);
+    });
+
+    test('an empty overlay mount fails at checkout, naming the missing ruleset', async () => {
+      const fs = fakeIo({ dirs: [mirror, overlayDir], files: tracked, listing: { [overlayDir]: [] } });
+      await expect(createProductSource(config, fakeRun().run, fs.io).checkout(rulesetProduct, 3, source)).rejects.toThrow(
+        'ruleset not found in the checkout: Banking Rulesets/.cli-ruleset.json (is the worktree overlay mounted?)',
+      );
+    });
+
+    test('a missing override target fails at checkout', async () => {
+      const fs = fakeIo({ dirs: [mirror, overlayDir], listing: { [overlayDir]: ['Banking Rulesets/.cli-ruleset.json'] } });
+      await expect(createProductSource(config, fakeRun().run, fs.io).checkout(rulesetProduct, 3, source)).rejects.toThrow(
+        'ruleset not found in the checkout: Banking Rulesets/Compiler.ruleset.json (is the worktree overlay mounted?)',
+      );
+    });
   });
 
   test('changedFiles returns the diff lines without empty ones', async () => {
