@@ -353,7 +353,8 @@ async function runItem(
 ): Promise<ItemProcessResult> {
   log(`Processing item #${item.id}: ${title}`);
   let result: ScriptResult | undefined;
-  const extra = () => sourceLines(result?.source ?? track.source, track.notes);
+  // Once the pipeline returned, its result says what was built (a resume of an older state file runs on main).
+  const extra = () => sourceLines(result ? result.source : track.source, track.notes);
 
   try {
     // An item no product can serve is a finished attempt: say why and drop the tag,

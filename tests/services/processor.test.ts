@@ -822,6 +822,13 @@ describe('processItem — pull request source', () => {
     expect(lines[3]).toContain('<blockquote>');
   });
 
+  test('a result that ran on main is not reported as built from the selected PR', async () => {
+    const deps = prDeps({ runPipeline: mock(async (): Promise<ScriptResult> => ({ ...successResult })) });
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    const comment = String(calls(deps.addComment)[0]![2]);
+    expect(comment).not.toContain('Built from PR');
+  });
+
   test('notes alone are added when there is no source', async () => {
     const deps = makeDeps({ selectSource: mock(async () => ({ notes: ['PR 5 targets develop and was not used.'] })) });
     await processItem(mockConfig(), mockWorkItem({ relations }), deps);
