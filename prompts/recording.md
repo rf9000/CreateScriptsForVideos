@@ -179,6 +179,8 @@ Rules:
   certain: data the PTE seeds, or values the recording itself enters. Never guess values an
   external service returns (bank information lookup, exchange rates); a wrong guess fails the video.
 - Keep it to the flow the recording script shows; no extra navigation.
+- Write no step for "switch to edit mode" (the pencil on a card): the first `input` makes the card
+  editable. There is no action to invoke for it, and a step that names one fails the video.
 
 ### 2. `narration.yml`
 
@@ -205,4 +207,6 @@ itself. Don't finish with a recording that hasn't passed the check.
 Result fields:
 - `status`: `success` once the check passes, otherwise `failed` with the remaining problems in
   `errorMessage`.
-- `notes`: anything a reviewer of the video should know (e.g. a step you left out and why).
+- `notes`: anything a reviewer of the video should know. They are posted on the work item. Name
+  every part of the recording script that is not in the recording, each with its reason, one note
+  per part. Leave it empty when the recording covers the whole script.

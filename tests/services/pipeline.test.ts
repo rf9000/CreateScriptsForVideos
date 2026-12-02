@@ -369,6 +369,22 @@ describe('runPipeline', () => {
     expect(result.video).toBeUndefined();
   });
 
+  test('what the recording agent notes about the video reaches the result and is saved for a resume', async () => {
+    const notes = ['Part 4 (the setup wizard) is not in the video: its error dialog cannot be replayed.'];
+    const { deps, store } = makeDeps({ query: stageQuery({ ...outputs, recording: { status: 'success', notes } }) });
+    const result = await runPipeline(testConfig(), context, { mode: 'video' }, deps);
+    expect(result.video).toEqual({ ok: true, path: '/out/42/demo.mp4', notes });
+    expect([...store.values()].pop()!.recordingNotes).toEqual(notes);
+  });
+
+  test('the notes stay with a video that failed', async () => {
+    const notes = ['Part 5 is left out.'];
+    const { deps } = makeDeps({ query: stageQuery({ ...outputs, recording: { status: 'success', notes } }) });
+    deps.makeVideo.mockImplementation(async () => ({ ok: false, error: 'recording failed at step 4: dialog' }));
+    const result = await runPipeline(testConfig(), context, { mode: 'video' }, deps);
+    expect(result.video).toEqual({ ok: false, error: 'recording failed at step 4: dialog', notes });
+  });
+
   test('a failed video keeps the item a success and carries the reason', async () => {
     const { deps } = makeDeps();
     deps.makeVideo.mockImplementation(async () => ({ ok: false, error: 'recording failed at step 4: dialog' }));

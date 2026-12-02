@@ -465,6 +465,9 @@ async function runItem(
     } else if (result.video && !result.video.ok) {
       videoNote = `<p><strong>No video was attached:</strong> ${escapeHtml(result.video.error ?? 'unknown error')}</p>`;
     }
+    if (result.video?.notes?.length) {
+      videoNote += `<p>Notes on the video:</p><ul>${result.video.notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`;
+    }
     await deps.addComment(config, item.id, buildEnvComment(result, fileName, videoNote, extra()));
 
     log(`  Item #${item.id}: Script attached and environment details posted`);

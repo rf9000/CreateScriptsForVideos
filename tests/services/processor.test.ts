@@ -448,6 +448,29 @@ describe('processItem — video items', () => {
     expect(deps.removeTag).toHaveBeenCalledWith(expect.anything(), 42, 'create video');
   });
 
+  test('the notes of the recording agent follow the video line in the comment', async () => {
+    const deps = makeDeps({
+      runPipeline: mock(async () => ({
+        ...successResult,
+        video: { ok: true, path: '/out/42/demo.mp4', notes: ['Part 4 <wizard> is not in the video.', 'Part 5 is left out.'] },
+      })),
+    });
+    await processItem(mockConfig(), videoItem(), deps);
+    const html = String((deps.addComment as ReturnType<typeof mock>).mock.calls[0]![2]);
+    expect(html).toContain(
+      '<p>Notes on the video:</p><ul><li>Part 4 &lt;wizard&gt; is not in the video.</li><li>Part 5 is left out.</li></ul>',
+    );
+    expect(html.indexOf('demo-video-42.mp4')).toBeLessThan(html.indexOf('Notes on the video:'));
+  });
+
+  test('a video without notes adds no notes list', async () => {
+    const deps = makeDeps({
+      runPipeline: mock(async () => ({ ...successResult, video: { ok: true, path: '/out/42/demo.mp4' } })),
+    });
+    await processItem(mockConfig(), videoItem(), deps);
+    expect(String((deps.addComment as ReturnType<typeof mock>).mock.calls[0]![2])).not.toContain('Notes on the video');
+  });
+
   test('a failed video is explained in the comment; script still attached', async () => {
     const deps = makeDeps({
       runPipeline: mock(async () => ({ ...successResult, video: { ok: false, error: 'recording failed at step 4: dialog' } })),

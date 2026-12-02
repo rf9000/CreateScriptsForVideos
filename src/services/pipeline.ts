@@ -97,6 +97,8 @@ export interface PipelineState {
   videoAttempted?: boolean;
   /** recording.yml was written and passed the symbol check. */
   recordingChecked?: boolean;
+  /** What the recording agent said a reviewer of the video should know (e.g. a part it left out). */
+  recordingNotes?: string[];
   /** The country app (e.g. Continia Banking - W1) is installed from the catalogue. */
   countryAppInstalled?: boolean;
   /** Product of the first attempt, so a resume keeps it. Absent in older files = banking. */
@@ -584,6 +586,7 @@ export async function runPipeline(
         const problems = deps.checkRecording(itemDir, paths.ptePath);
         if (problems.length) return videoFailed(`recording.yml failed the check: ${problems.join('; ')}`);
         state.recordingChecked = true;
+        state.recordingNotes = run.output.notes.map((note) => note.trim()).filter(Boolean);
         save();
       }
       const reused = state.videoAttempted === true;
@@ -609,7 +612,11 @@ export async function runPipeline(
         ...result,
         status: 'success',
         env,
-        video: video.ok ? { ok: true, path: video.videoPath } : { ok: false, error: video.error },
+        video: {
+          ...(video.ok ? { ok: true, path: video.videoPath } : { ok: false, error: video.error }),
+          // A part the recording agent left out is silent in the video itself.
+          ...(state.recordingNotes?.length ? { notes: state.recordingNotes } : {}),
+        },
       };
     } catch (err) {
       return failed(`verification failed: ${err instanceof Error ? err.message : String(err)}`);

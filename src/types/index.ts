@@ -202,7 +202,8 @@ export interface ScriptResult {
   /** Per-stage usage, in run order. */
   stages?: StageUsage[];
   /** Video outcome, set only for video items. */
-  video?: { ok: boolean; path?: string; error?: string };
+  /** `notes`: what the recording agent said about the video, e.g. a part of the script it left out. */
+  video?: { ok: boolean; path?: string; error?: string; notes?: string[] };
   /** The pull request the demo was built from. Absent = main. */
   source?: PrSource;
 }
