@@ -810,6 +810,16 @@ describe('processItem — pull request source', () => {
     expect(lines[3]).toBe('<ul>');
   });
 
+  test('the comment of a completed PR names main and the PR', async () => {
+    const merged = { ...pr, sourceBranch: 'main', mergeCommit: 'merge99' };
+    const deps = prDeps({
+      selectSource: mock(async () => ({ source: merged, notes: [] })),
+      runPipeline: mock(async (): Promise<ScriptResult> => ({ status: 'failed', errorMessage: 'deploy broke', source: merged })),
+    });
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect(String(calls(deps.addComment)[0]![2]).split('\n')[1]).toContain('Built from main, commit 1a2b3c4d (PR 63104 is completed).');
+  });
+
   test('the failure comment names the PR and carries the notes right after the first line', async () => {
     const deps = prDeps({
       runPipeline: mock(async (): Promise<ScriptResult> => ({ status: 'failed', errorMessage: 'deploy broke', source: pr })),

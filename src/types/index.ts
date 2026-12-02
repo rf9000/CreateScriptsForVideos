@@ -101,6 +101,8 @@ export interface PullRequest {
   targetRefName: string;
   repositoryName: string;
   headCommit: string;
+  /** The commit a completed pull request left on its target branch. Absent while it is not completed. */
+  mergeCommit?: string;
 }
 
 /** Response shape when fetching a single work item. */

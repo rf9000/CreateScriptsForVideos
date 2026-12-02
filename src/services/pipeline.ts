@@ -187,7 +187,9 @@ export function buildBrief(context: WorkItemContext, source?: PrSource): string 
   if (source) {
     lines.push(
       '',
-      `Source: pull request ${source.prId}, branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}. ` +
+      (source.mergeCommit
+        ? `Source: branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}, which holds completed pull request ${source.prId}. `
+        : `Source: pull request ${source.prId}, branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}. `) +
         'The feature is expected in this code; report it as a gap when it is not.',
     );
   }

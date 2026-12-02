@@ -162,8 +162,11 @@ function sourceRef(source: PrSource): string {
 function sourceLines(source: PrSource | undefined, notes: string[]): string[] {
   const lines: string[] = [];
   if (source) {
+    const commit = escapeHtml(source.headCommit.slice(0, 8));
     lines.push(
-      `<p>Built from PR ${source.prId} (${escapeHtml(source.sourceBranch)}, commit ${escapeHtml(source.headCommit.slice(0, 8))}).</p>`,
+      source.mergeCommit
+        ? `<p>Built from ${escapeHtml(source.sourceBranch)}, commit ${commit} (PR ${source.prId} is completed).</p>`
+        : `<p>Built from PR ${source.prId} (${escapeHtml(source.sourceBranch)}, commit ${commit}).</p>`,
     );
   }
   for (const note of notes) lines.push(`<p>${escapeHtml(note)}</p>`);

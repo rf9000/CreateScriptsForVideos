@@ -207,7 +207,8 @@ describe('building from source', () => {
 
   test('deployApp passes the absolute app dir, the ruleset and the flags, never workspace-root or with-deps', async () => {
     const exec = execReturning({ stdout: '[{"app":"A","compiled":true,"published":true}]' });
-    const rows = await createContiniaCli(testConfig(), exec).deployApp('e1', '/wt/app', {
+    // A fixed clock: the timeout handed on is the time left to the deadline.
+    const rows = await createContiniaCli(testConfig(), exec, { now: () => 0 }).deployApp('e1', '/wt/app', {
       cwd: '/wt', ruleset: '/wt/.cli-ruleset.json', unpublishDependents: true, timeoutMs: 1234,
     });
     expect(rows).toEqual([{ app: 'A', compiled: true, published: true }]);

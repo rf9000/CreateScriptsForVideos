@@ -321,8 +321,12 @@ export function createProductSource(
     changedFiles(product, itemId, source) {
       const mirror = mirrorPath(config, product);
       return serialised(mirror, async () => {
-        const base = (await git(['merge-base', source.headCommit, baseRef(itemId)], mirror)).trim();
-        const out = await git(['-c', 'core.quotePath=false', 'diff', '--name-only', base, source.headCommit], mirror);
+        // A completed PR is built from main, where head and base are the same commit: the files
+        // it changed are what its merge commit changed.
+        const [from, to] = source.mergeCommit
+          ? [`${source.mergeCommit}^1`, source.mergeCommit]
+          : [(await git(['merge-base', source.headCommit, baseRef(itemId)], mirror)).trim(), source.headCommit];
+        const out = await git(['-c', 'core.quotePath=false', 'diff', '--name-only', from, to], mirror);
         return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       });
     },

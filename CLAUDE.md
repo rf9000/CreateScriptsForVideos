@@ -20,7 +20,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - **Staged pipeline** — per-stage model, effort and limits; structured output via JSON schema; resumable via `pipeline-state.json`
 - **Tag-driven discovery** — WIQL narrows to candidates by tag substring + the products' area paths; exact tag match in code
 - **Product profiles** — `products/<key>.json` holds what differs per product (area paths, repo, identity, activation, country apps); the item's area path selects one, and pipeline code reads the profile, never a product constant
-- **PR branch demos** — an item that links an active PR to `main` is built from the PR head commit: `src/services/product-source.ts` keeps a bare mirror and a detached checkout per item under `STATE_DIR`, and the `branch` stage publishes the changed apps. `PR_BRANCH_DEMOS=false` turns it off; an unreadable PR fails the item, never falls back to `main`
+- **PR branch demos** — an item that links an active PR to `main` is built from the PR head commit, and an item whose PR to `main` is completed is built from the newest commit on `main`: `src/services/product-source.ts` keeps a bare mirror and a detached checkout per item under `STATE_DIR`, and the `branch` stage publishes the changed apps. `PR_BRANCH_DEMOS=false` turns it off; an unreadable PR fails the item, never falls back to `main`
 
 ## Commands
 

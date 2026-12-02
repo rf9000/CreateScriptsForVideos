@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { AzureDevOpsError } from '../../src/sdk/azure-devops-client.ts';
 import { SourceError, selectSource } from '../../src/services/source-ref.ts';
 import type { PullRequest, WorkItemRelation } from '../../src/types/index.ts';
@@ -34,7 +34,15 @@ function reader(prs: PullRequest[]) {
   return { read, calls };
 }
 
+const headCalls: string[] = [];
+const head = async (_config: unknown, repository: string, branch: string) => {
+  headCalls.push(`${repository}:${branch}`);
+  return 'mainhead1';
+};
+
 describe('selectSource', () => {
+  beforeEach(() => void (headCalls.length = 0));
+
   test('no PR links gives main', async () => {
     const { read, calls } = reader([]);
     const result = await selectSource(testConfig(), banking, [{ rel: 'Hyperlink', url: 'http://x' }], read);
@@ -77,10 +85,51 @@ describe('selectSource', () => {
     expect(result.source?.prId).toBe(63200);
   });
 
-  test.each(['completed', 'abandoned'])('%s PR is ignored silently', async (status) => {
-    const { read } = reader([pr(63200, { status })]);
-    const result = await selectSource(testConfig(), banking, [link(63200)], read);
+  test('an abandoned PR is ignored silently', async () => {
+    const { read } = reader([pr(63200, { status: 'abandoned' })]);
+    const result = await selectSource(testConfig(), banking, [link(63200)], read, head);
     expect(result).toEqual({ notes: [] });
+    expect(headCalls).toEqual([]);
+  });
+
+  test('a completed PR to main gives the newest commit on main', async () => {
+    const { read } = reader([pr(63200, { status: 'completed', mergeCommit: 'merge99' })]);
+    const result = await selectSource(testConfig(), banking, [link(63200)], read, head);
+    expect(result).toEqual({
+      source: { prId: 63200, sourceBranch: 'main', targetBranch: 'main', headCommit: 'mainhead1', mergeCommit: 'merge99' },
+      notes: [],
+    });
+    expect(headCalls).toEqual([`${banking.adoRepository}:main`]);
+  });
+
+  test('an active PR wins over a completed one', async () => {
+    const { read } = reader([pr(63300, { status: 'completed', mergeCommit: 'merge99' }), pr(63200)]);
+    const result = await selectSource(testConfig(), banking, [link(63200), link(63300)], read, head);
+    expect(result.source).toEqual({ prId: 63200, sourceBranch: 'Userstory/RF/BankCodeLookup', targetBranch: 'main', headCommit: 'abc123' });
+    expect(headCalls).toEqual([]);
+  });
+
+  test('with two completed PRs the newest names the source', async () => {
+    const { read } = reader([pr(63104, { status: 'completed', mergeCommit: 'm1' }), pr(63200, { status: 'completed', mergeCommit: 'm2' })]);
+    const result = await selectSource(testConfig(), banking, [link(63104), link(63200)], read, head);
+    expect(result.source?.prId).toBe(63200);
+    expect(result.source?.mergeCommit).toBe('m2');
+  });
+
+  test.each([
+    ['to another branch', { targetRefName: 'refs/heads/release/28.1' }],
+    ['in another repository', { repositoryName: 'Other Repo' }],
+    ['without a merge commit', { mergeCommit: undefined }],
+  ])('a completed PR %s is ignored silently', async (_name, over) => {
+    const { read } = reader([pr(63200, { status: 'completed', mergeCommit: 'm1', ...over })]);
+    expect(await selectSource(testConfig(), banking, [link(63200)], read, head)).toEqual({ notes: [] });
+  });
+
+  test('a main head that cannot be read fails the item', async () => {
+    const { read } = reader([pr(63200, { status: 'completed', mergeCommit: 'm1' })]);
+    const err = await selectSource(testConfig(), banking, [link(63200)], read, async () => { throw new Error('boom'); }).catch((e) => e);
+    expect(err).toBeInstanceOf(SourceError);
+    expect(err.message).toBe('could not read the newest commit on main for completed PR 63200: boom');
   });
 
   test('active PR targeting another branch is noted and not used', async () => {

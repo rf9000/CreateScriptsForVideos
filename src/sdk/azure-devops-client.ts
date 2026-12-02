@@ -354,6 +354,8 @@ interface PullRequestResponse {
   repository: { name: string };
   /** Absent until Azure DevOps has computed the PR's first merge. */
   lastMergeSourceCommit?: { commitId: string };
+  /** On an active pull request only a preview merge; on a completed one the commit on the target branch. */
+  lastMergeCommit?: { commitId: string };
 }
 
 /** Read a pull request. Organisation level: the id alone identifies it. */
@@ -371,7 +373,20 @@ export async function getPullRequest(config: AppConfig, id: number): Promise<Pul
     targetRefName: data.targetRefName,
     repositoryName: data.repository.name,
     headCommit,
+    ...(data.status === 'completed' && data.lastMergeCommit?.commitId ? { mergeCommit: data.lastMergeCommit.commitId } : {}),
   };
+}
+
+/** The newest commit on a branch of a repository in the configured project. */
+export async function getBranchHead(config: AppConfig, repository: string, branch: string): Promise<string> {
+  const data = await adoFetchWithRetry<{ value?: Array<{ name: string; objectId: string }> }>(
+    config,
+    `git/repositories/${encodeURIComponent(repository)}/refs?filter=heads/${branch}&api-version=7.0`,
+  );
+  // The filter matches by prefix: main also returns main-old.
+  const ref = data.value?.find((r) => r.name === `refs/heads/${branch}`);
+  if (!ref) throw new Error(`branch ${branch} not found in ${repository}`);
+  return ref.objectId;
 }
 
 const PULL_REQUEST_LINK = /^vstfs:\/\/\/Git\/PullRequestId\/[^/]+\/[^/]+\/(\d+)$/i;

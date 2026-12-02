@@ -114,6 +114,13 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
 }
 
 describe('buildBrief', () => {
+  test('a completed PR is named with main as the source', () => {
+    const merged: PrSource = { prId: 63104, sourceBranch: 'main', targetBranch: 'main', headCommit: '0123456789', mergeCommit: 'merge99' };
+    expect(buildBrief(context, merged)).toContain(
+      'Source: branch main, commit 01234567, which holds completed pull request 63104. The feature is expected in this code; report it as a gap when it is not.',
+    );
+  });
+
   test('includes id, type, title, description and comments', () => {
     const brief = buildBrief(context);
     for (const part of ['#42', 'Product Backlog Item', 'Demo merge rules', 'Show how', 'Use DK localization']) {

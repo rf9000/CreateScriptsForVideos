@@ -1,4 +1,4 @@
-import { getPullRequest, pullRequestIds } from '../sdk/azure-devops-client.ts';
+import { getBranchHead, getPullRequest, pullRequestIds } from '../sdk/azure-devops-client.ts';
 import type { ProductProfile } from '../products/profile.ts';
 import type { AppConfig, PullRequest, WorkItemRelation } from '../types/index.ts';
 
@@ -7,6 +7,11 @@ export interface PrSource {
   sourceBranch: string;
   targetBranch: string;
   headCommit: string;
+  /**
+   * Set when the pull request is completed: the demo is built from the newest commit on the target
+   * branch (`headCommit`), and this is the commit the pull request left there.
+   */
+  mergeCommit?: string;
 }
 
 export interface SourceSelection {
@@ -46,12 +51,17 @@ async function readOrThrow(
   }
 }
 
-/** Picks the pull request a demo is built from; no source means main. */
+/**
+ * Picks what a demo is built from: the newest active pull request to main, else the newest commit
+ * on main when a linked pull request is completed (merged, but not in a released app yet). No
+ * source means the released apps.
+ */
 export async function selectSource(
   config: AppConfig,
   product: ProductProfile,
   relations: WorkItemRelation[] | undefined,
   readPr: (config: AppConfig, id: number) => Promise<PullRequest> = getPullRequest,
+  readHead: (config: AppConfig, repository: string, branch: string) => Promise<string> = getBranchHead,
 ): Promise<SourceSelection> {
   if (!config.prBranchDemos || !product.adoRepository) return { notes: [] };
   const ids = pullRequestIds(relations);
@@ -60,17 +70,34 @@ export async function selectSource(
   const repository = product.adoRepository.toLowerCase();
   const notes: string[] = [];
   const usable: PullRequest[] = [];
+  const completed: PullRequest[] = [];
   for (const id of ids) {
     const pr = await readOrThrow(config, id, readPr);
-    if (pr.status !== 'active') continue;
     if (pr.repositoryName.toLowerCase() !== repository) continue;
+    if (pr.status === 'completed' && pr.targetRefName === MAIN && pr.mergeCommit) completed.push(pr);
+    if (pr.status !== 'active') continue;
     if (pr.targetRefName !== MAIN) {
       notes.push(`PR ${pr.id} targets ${stripHeads(pr.targetRefName)} and was not used.`);
       continue;
     }
     usable.push(pr);
   }
-  if (usable.length === 0) return { notes };
+  if (usable.length === 0) {
+    const merged = completed.sort((a, b) => b.id - a.id)[0];
+    if (!merged) return { notes };
+    const branch = stripHeads(MAIN);
+    let headCommit: string;
+    try {
+      headCommit = await readHead(config, product.adoRepository, branch);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new SourceError(`could not read the newest commit on ${branch} for completed PR ${merged.id}: ${message}`);
+    }
+    return {
+      source: { prId: merged.id, sourceBranch: branch, targetBranch: branch, headCommit, mergeCommit: merged.mergeCommit },
+      notes,
+    };
+  }
 
   usable.sort((a, b) => b.id - a.id);
   const [chosen, ...others] = usable as [PullRequest, ...PullRequest[]];

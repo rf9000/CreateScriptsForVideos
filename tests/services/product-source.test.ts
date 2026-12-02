@@ -298,6 +298,14 @@ describe('product source', () => {
     });
   });
 
+  test('changedFiles of a completed PR are the files its merge commit changed', async () => {
+    const { run, calls } = fakeRun((cmd) => (cmd.includes('diff') ? { stdout: 'import/One.al\n' } : {}));
+    const merged: PrSource = { ...source, sourceBranch: 'main', mergeCommit: 'merge99' };
+    const { io } = fakeIo({ dirs: [mirror] });
+    expect(await createProductSource(config, run, io).changedFiles(product, 9, merged)).toEqual(['import/One.al']);
+    expect(calls.map((c) => c.cmd)).toEqual([['git', '-c', 'core.quotePath=false', 'diff', '--name-only', 'merge99^1', 'merge99']]);
+  });
+
   test('changedFiles returns the diff lines without empty ones', async () => {
     const { run, calls } = fakeRun((cmd) => {
       if (cmd.includes('merge-base')) return { stdout: 'basesha\n' };

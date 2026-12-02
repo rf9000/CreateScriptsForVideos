@@ -17,6 +17,7 @@ import {
   uploadAttachment,
   linkAttachment,
   pullRequestIds,
+  getBranchHead,
   getPullRequest,
 } from '../../src/sdk/azure-devops-client.ts';
 
@@ -772,6 +773,16 @@ describe('getPullRequest', () => {
     );
   });
 
+  test('a completed pull request carries its merge commit', async () => {
+    setMockFetch({ ...body, status: 'completed', lastMergeCommit: { commitId: 'merge99' } });
+    expect((await getPullRequest(mockConfig(), 63104)).mergeCommit).toBe('merge99');
+  });
+
+  test('an active pull request has no merge commit: its lastMergeCommit is only a preview', async () => {
+    setMockFetch({ ...body, lastMergeCommit: { commitId: 'preview1' } });
+    expect((await getPullRequest(mockConfig(), 63104)).mergeCommit).toBeUndefined();
+  });
+
   test('a pull request without a head commit says so', async () => {
     const { lastMergeSourceCommit: _, ...noHead } = body;
     setMockFetch(noHead);
@@ -786,5 +797,18 @@ describe('getPullRequest', () => {
     } catch (err) {
       expect((err as { status?: number }).status).toBe(401);
     }
+  });
+});
+
+describe('getBranchHead', () => {
+  test('reads the commit of the branch, not of a branch that only starts with its name', async () => {
+    setMockFetch({ value: [{ name: 'refs/heads/main-old', objectId: 'old1' }, { name: 'refs/heads/main', objectId: 'head1' }] });
+    expect(await getBranchHead(mockConfig(), 'Continia Banking', 'main')).toBe('head1');
+    expect(String(mockFn.mock.calls[0]![0])).toEndWith('/_apis/git/repositories/Continia%20Banking/refs?filter=heads/main&api-version=7.0');
+  });
+
+  test('a branch that is not there says so', async () => {
+    setMockFetch({ value: [] });
+    await expect(getBranchHead(mockConfig(), 'Continia Banking', 'main')).rejects.toThrow('branch main not found in Continia Banking');
   });
 });
