@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import { join } from 'path';
 import {
   ACTIVATION_APP_DEPENDENCY, ACTIVATION_CALL, ACTIVATION_FILE,
-  enforcePteActivation, renderActivationSource, withActivationCall,
+  alignActivationApp, enforcePteActivation, renderActivationSource, withActivationCall,
 } from '../../src/services/pte-activation.ts';
 import { loadProfiles } from '../../src/products/profile.ts';
 
@@ -117,5 +117,57 @@ describe('enforcePteActivation', () => {
   test('no install codeunit: throws', () => {
     const { io } = fakePte({ 'app.json': '{}', 'Other.Codeunit.al': 'codeunit 50001 X { }' });
     expect(() => enforcePteActivation('/pte', BANKING, io)).toThrow('no install codeunit');
+  });
+});
+
+describe('alignActivationApp', () => {
+  const ACTIVATION = ACTIVATION_APP_DEPENDENCY.name;
+  const app = (name: string, version: string) => ({ name, publisher: 'Continia Software', version });
+  function setup(apps: Array<{ name: string; publisher: string; version: string }>, installed = true) {
+    const installs: Array<[string, string, string | undefined]> = [];
+    const cli = {
+      listApps: async () => apps,
+      installAppById: async (envId: string, appId: string, version?: string) => {
+        installs.push([envId, appId, version]);
+        return { installed, alreadyPresent: false, ...(installed ? {} : { reasonCode: 'not-found' }) };
+      },
+    };
+    const pte = fakePte({ 'app.json': JSON.stringify({ dependencies: [banking, { ...ACTIVATION_APP_DEPENDENCY }] }) });
+    const version = () =>
+      JSON.parse(pte.store.get(join('/pte', 'app.json'))!).dependencies.find((d: { id: string }) => d.id === ACTIVATION_APP_DEPENDENCY.id).version;
+    return { cli, installs, io: pte.io, version };
+  }
+
+  test('the PTE depends on the version that is installed: the CLI takes symbols only from the same major', async () => {
+    const s = setup([app('Continia Core', '29.3.0.0'), app(ACTIVATION, '29.0.0.0')]);
+    expect(await alignActivationApp(s.cli, 'env-1', '/pte', s.io)).toBe('29.0.0.0');
+    expect(s.version()).toBe('29.0.0.0');
+    expect(s.installs).toEqual([]);
+  });
+
+  test('a newer Continia Core gets the activation app of its version', async () => {
+    const s = setup([app('Continia Core', '29.3.0.0'), app('Continia Core', '30.0.0.0'), app(ACTIVATION, '29.0.0.0')]);
+    expect(await alignActivationApp(s.cli, 'env-1', '/pte', s.io)).toBe('30.0.0.0');
+    expect(s.installs).toEqual([['env-1', ACTIVATION_APP_DEPENDENCY.id, '30.0.0.0']]);
+    expect(s.version()).toBe('30.0.0.0');
+  });
+
+  test('versions compare by number, not by text', async () => {
+    const s = setup([app('Continia Core', '9.0.0.0'), app('Continia Core', '10.0.0.0'), app(ACTIVATION, '10.1.0.0')]);
+    expect(await alignActivationApp(s.cli, 'env-1', '/pte', s.io)).toBe('10.1.0.0');
+    expect(s.installs).toEqual([]);
+  });
+
+  test('a failed install of the matching activation app throws', async () => {
+    const s = setup([app('Continia Core', '30.0.0.0'), app(ACTIVATION, '29.0.0.0')], false);
+    await expect(alignActivationApp(s.cli, 'env-1', '/pte', s.io)).rejects.toThrow(
+      'activation app 30.0.0.0 install failed (not-found)',
+    );
+  });
+
+  test('no activation app in the list leaves the PTE alone', async () => {
+    const s = setup([app('Other', '1.0.0.0')]);
+    expect(await alignActivationApp(s.cli, 'env-1', '/pte', s.io)).toBeUndefined();
+    expect(s.version()).toBe('1.0.0.0');
   });
 });

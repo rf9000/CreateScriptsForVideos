@@ -16,7 +16,7 @@ import { loadSymbolIndex } from '../video/symbols.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
 import type { AppIdentity, ProductProfile } from '../products/profile.ts';
 import { productByKey } from '../products/profile.ts';
-import { enforcePteActivation } from './pte-activation.ts';
+import { alignActivationApp, enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
 import { createProductSource } from './product-source.ts';
 import type { ProductSource } from './product-source.ts';
@@ -120,6 +120,8 @@ export interface PipelineDeps {
   enforcePteIdentity: (ptePath: string, identity: AppIdentity) => string[];
   /** Makes the PTE activate the product first on install; returns what it changed. */
   enforcePteActivation: (ptePath: string, profile: ActivationProfile) => string[];
+  /** Matches the activation app to the installed Continia Core and the PTE's dependency to it. */
+  alignActivationApp: (cli: ContiniaCli, envId: string, ptePath: string) => Promise<string | undefined>;
   discoverApps: (repoPath: string) => ProductApp[];
   makeVideo: (input: Parameters<typeof makeVideo>[0]) => Promise<VideoResult>;
   /** Structure + symbol-name check of recording.yml; writes FastTab hints when clean. */
@@ -148,6 +150,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   checkRecording: (itemDir, ptePath) => checkRecording(itemDir, loadSymbolIndex(symbolDirsFor(ptePath))),
   enforcePteIdentity: (ptePath, identity) => enforcePteIdentity(ptePath, identity),
   enforcePteActivation: (ptePath, profile) => enforcePteActivation(ptePath, profile),
+  alignActivationApp: (cli, envId, ptePath) => alignActivationApp(cli, envId, ptePath),
   readAppName: (ptePath) => {
     const app = JSON.parse(readFileSync(join(ptePath, 'app.json'), 'utf-8')) as { name?: unknown };
     if (typeof app.name !== 'string' || !app.name) throw new Error(`no name in ${ptePath}/app.json`);
@@ -512,6 +515,15 @@ export async function runPipeline(
     // E. Deploy: symbols, compile, publish, fix loop.
     if (!state.deployGaps) {
       enter('deploy');
+      // In code, not left to the deploy agent: with the wrong version the PTE cannot fetch the
+      // activation app's symbols, and the agent only sometimes found out why.
+      try {
+        if (!state.envId) return failed('no environment');
+        const version = await deps.alignActivationApp(cli, state.envId, paths.ptePath);
+        if (version) log(`  Activation app ${version}`);
+      } catch (err) {
+        return failed(`activation app setup failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
       const deployPrompt = [
         brief,
         where,

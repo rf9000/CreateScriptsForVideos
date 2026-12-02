@@ -83,7 +83,8 @@ export interface ContiniaCli {
   createEnvironment(name: string, profileId: string): Promise<string>;
   startEnvironment(envId: string): Promise<void>;
   getEnvironment(envId: string): Promise<EnvInfo>;
-  installAppById(envId: string, appId: string): Promise<InstallResult>;
+  /** `version` asks for that exact app version; without it the CLI takes the best match for the environment. */
+  installAppById(envId: string, appId: string, version?: string): Promise<InstallResult>;
   /** Install an app's direct dependencies on the env; `appDir` is relative to `cwd`. */
   installDependencies(envId: string, appDir: string, cwd: string): Promise<void>;
   /** Names of the apps `installDependencies` would install (dry run); `appDir` is relative to `cwd`. */
@@ -348,8 +349,8 @@ export function createContiniaCli(
       return toEnvInfo(await run(['env', 'get', envId]));
     },
 
-    async installAppById(envId, appId) {
-      const obj = asObject(await run(['deps', 'install-by-id', envId, appId]));
+    async installAppById(envId, appId, version) {
+      const obj = asObject(await run(['deps', 'install-by-id', envId, appId, ...(version ? ['--app-version', version] : [])]));
       return {
         installed: obj['installed'] === true,
         alreadyPresent: obj['alreadyPresent'] === true,

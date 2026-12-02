@@ -102,6 +102,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     readAppName: mock(() => 'Continia Banking Internal Access'),
     enforcePteIdentity: mock((_ptePath: string, _identity: unknown): string[] => []),
     enforcePteActivation: mock((_ptePath: string, _profile: unknown): string[] => []),
+    alignActivationApp: mock(async (_cli: unknown, _envId: string, _ptePath: string): Promise<string | undefined> => '29.0.0.0'),
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
     discoverApps: mock(() => [
@@ -275,6 +276,25 @@ describe('runPipeline', () => {
     const result = await runPipeline(testConfig(), context, {}, deps);
     expect(result).toMatchObject({ status: 'failed', errorMessage: 'AL0185' });
     expect(result.env?.id).toBe('env-1');
+  });
+
+  test('the activation app is matched to the environment before the deploy agent starts', async () => {
+    const query = stageQuery(outputs);
+    const { deps } = makeDeps({ query });
+    await runPipeline(testConfig(), context, {}, deps);
+    expect(deps.alignActivationApp.mock.calls[0]!.slice(1)).toEqual(['env-1', itemPaths(testConfig(), 42).ptePath]);
+    // generate, validate, deploy: the deploy agent is the third session.
+    expect(deps.alignActivationApp.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[2]!);
+    expect(deps.alignActivationApp.mock.invocationCallOrder[0]!).toBeGreaterThan(query.mock.invocationCallOrder[1]!);
+  });
+
+  test('an activation app that cannot be matched fails the item before the deploy agent', async () => {
+    const query = stageQuery(outputs);
+    const { deps } = makeDeps({ query });
+    deps.alignActivationApp = mock(async () => { throw new Error('activation app 30.0.0.0 install failed (not-found)'); });
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result).toMatchObject({ status: 'failed', errorMessage: 'activation app setup failed: activation app 30.0.0.0 install failed (not-found)' });
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   test('fails when the PTE is not installed after deploy', async () => {

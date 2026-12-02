@@ -75,6 +75,12 @@ describe('createContiniaCli', () => {
     expect(String(err)).not.toContain('hunter2');
   });
 
+  test('install-by-id asks for an exact version when one is given', async () => {
+    const exec = execReturning({ stdout: '{"installed":true}' });
+    await createContiniaCli(testConfig(), exec).installAppById('e1', 'app', '30.0.0.0');
+    expect(exec.mock.calls[0]![0].slice(-7)).toEqual(['deps', 'install-by-id', 'e1', 'app', '--app-version', '30.0.0.0', '--json']);
+  });
+
   test('parses install-by-id results', async () => {
     const exec = execReturning({ stdout: '{"installed":false,"reasonCode":"not-found"}' });
     const result = await createContiniaCli(testConfig(), exec).installAppById('e1', 'app');

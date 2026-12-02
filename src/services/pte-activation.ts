@@ -18,7 +18,63 @@ export const ACTIVATION_APP_DEPENDENCY = {
   version: '1.0.0.0',
 } as const;
 
-export const ACTIVATION_FILE = 'ActivateContinia.Codeunit.al';
+/** The app the activation app is built against; the two go on an environment in the same version. */
+const CORE_APP_NAME = 'Continia Core';
+
+const versionParts = (version: string) => version.split('.').map((part) => Number(part) || 0);
+
+function newerVersion(a: string, b: string): boolean {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  }
+  return false;
+}
+
+/**
+ * Before the PTE is deployed: puts the activation app on the environment in the version of
+ * Continia Core (a build from a newer main brings a newer Core than the activation app that was
+ * installed first), and writes the installed version into the PTE's dependency. The continia CLI
+ * takes symbols only from a package with the same major version as the dependency asks for, so the
+ * placeholder version would fail the compile. Returns the version, or undefined when the
+ * environment lists no activation app.
+ */
+export async function alignActivationApp(
+  cli: {
+    listApps(envId: string): Promise<Array<{ name?: string; version?: string }>>;
+    installAppById(envId: string, appId: string, version?: string): Promise<{ installed: boolean; reasonCode?: string }>;
+  },
+  envId: string,
+  ptePath: string,
+  io: PteIo = fsIo,
+): Promise<string | undefined> {
+  const apps = await cli.listApps(envId);
+  const newest = (name: string) =>
+    apps
+      .filter((app) => app.name === name && app.version)
+      .map((app) => app.version!)
+      .reduce<string | undefined>((best, v) => (best === undefined || newerVersion(v, best) ? v : best), undefined);
+  let version = newest(ACTIVATION_APP_DEPENDENCY.name);
+  if (!version) return undefined;
+  const core = newest(CORE_APP_NAME);
+  if (core && versionParts(core)[0] !== versionParts(version)[0]) {
+    const install = await cli.installAppById(envId, ACTIVATION_APP_DEPENDENCY.id, core);
+    if (!install.installed) {
+      throw new Error(`activation app ${core} install failed (${install.reasonCode ?? 'no reason code'})`);
+    }
+    version = core;
+  }
+  const appPath = join(ptePath, 'app.json');
+  const app = JSON.parse(io.read(appPath).replace(/^﻿/, '')) as { dependencies?: Array<{ id?: unknown; version?: unknown }> };
+  const dependency = (app.dependencies ?? []).find((d) => String(d.id).toLowerCase() === ACTIVATION_APP_DEPENDENCY.id);
+  if (dependency && dependency.version !== version) {
+    dependency.version = version;
+    io.write(appPath, `${JSON.stringify(app, null, 2)}\n`);
+  }
+  return version;
+}
+
+export const ACTIVATION_FILE ='ActivateContinia.Codeunit.al';
 const ACTIVATION_CODEUNIT = 'Demo Activate Continia';
 export const ACTIVATION_CALL = `Codeunit.Run(Codeunit::"${ACTIVATION_CODEUNIT}");`;
 
