@@ -191,6 +191,10 @@ steps:
   2: Enter the IBAN. Continia Banking looks up the bank and fills in the details.
 ```
 
+The voice starts with the picture: narrate step 0, so the video does not open in silence. Where
+`filter` and filter `input` steps find a record, key the sentence about opening it to the first of
+those steps, not to the `invoke` that opens it.
+
 ### 3. Check until it passes
 
 Run the `recording-check` tool after writing `recording.yml`, fix every problem it reports, and

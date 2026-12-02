@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { parse } from 'yaml';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { decodeEntities, lintRecording, loadVideoInputs } from '../../src/video/recording.ts';
+import { decodeEntities, lintRecording, loadVideoInputs, narrateFromFilter } from '../../src/video/recording.ts';
 import type { Recording } from '../../src/video/recording.ts';
 
 const good: Recording = {
@@ -68,6 +68,36 @@ describe('lintRecording', () => {
       steps: [...good.steps.slice(0, 4), { type: 'input', target: [{ page: 'Bank Account Card', runtimeRef: 'bhi' }, { field: 'IBAN' }] }, good.steps[5]!],
     };
     expect(lintRecording(bad)).toContain('step 4: input step has no value');
+  });
+});
+
+describe('narrateFromFilter', () => {
+  const page = { page: 'Vendor Bank Account List', runtimeRef: 'b1' };
+  const steps: Recording['steps'] = [
+    { type: 'filter', target: [page], operation: 'add', column: { field: 'Code', scope: 'filter' } },
+    { type: 'input', target: [page, { scope: 'filter', field: 'Code' }], value: 'OPERATING' },
+    { type: 'invoke', target: [page, { field: 'Code' }], invokeType: 'Edit' },
+    { type: 'page-shown', source: { page: 'Vendor Bank Account Card' }, runtimeId: 'c1' },
+    { type: 'input', target: [{ page: 'Vendor Bank Account Card', runtimeRef: 'c1' }, { field: 'Name' }], value: 'x' },
+    { type: 'input', target: [page, { scope: 'filter', field: 'Code' }], value: 'SAVINGS' },
+    { type: 'invoke', target: [page, { field: 'Code' }], invokeType: 'Edit' },
+  ];
+
+  test('narration for opening a record starts when the list is filtered down to it', () => {
+    expect(narrateFromFilter({ 2: 'Open the account.', 4: 'Enter the name.', 6: 'Open the second.' }, steps)).toEqual({
+      0: 'Open the account.',
+      4: 'Enter the name.',
+      5: 'Open the second.',
+    });
+  });
+
+  test('a filter step with its own narration keeps it, and the next narration stays', () => {
+    const n = { 0: 'Find the account.', 2: 'Open it.' };
+    expect(narrateFromFilter(n, steps)).toEqual(n);
+  });
+
+  test('narration on a step with no filter before it stays', () => {
+    expect(narrateFromFilter({ 4: 'Enter the name.' }, steps)).toEqual({ 4: 'Enter the name.' });
   });
 });
 

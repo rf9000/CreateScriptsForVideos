@@ -62,6 +62,27 @@ export function lintRecording(rec: Recording): string[] {
   return problems;
 }
 
+const filtersList = (step: RecordingStep | undefined): boolean =>
+  step !== undefined && (step.type === 'filter' || (step.target ?? []).some((t) => t['scope'] === 'filter'));
+
+/**
+ * Filtering a list down to a record is part of opening it. Narration keyed to the step after the
+ * filter steps moves to the first of them, so the voice starts with the picture instead of after
+ * seconds of silent filtering.
+ */
+export function narrateFromFilter(narration: Narration, steps: RecordingStep[]): Narration {
+  const out: Narration = {};
+  for (const [key, text] of Object.entries(narration)) {
+    const index = Number(key);
+    let first = index;
+    while (first > 0 && filtersList(steps[first - 1])) first--;
+    // Filter steps that have their own narration already carry the voice.
+    const narrated = Array.from({ length: index - first }, (_, i) => first + i).some((i) => narration[i] !== undefined);
+    out[narrated ? index : first] = text;
+  }
+  return out;
+}
+
 /** Read recording.yml (required), recording.staging.yml and narration.yml (optional) from an item folder. */
 /** `&lt;caption&gt;` -> `<caption>` (and &amp; &quot; &#39;). */
 export function decodeEntities(text: string): string {
@@ -91,5 +112,5 @@ export function loadVideoInputs(dir: string): { recording: Recording; hints: Sta
       if (Number.isInteger(index) && typeof text === 'string' && text.trim()) narration[index] = text.trim();
     }
   }
-  return { recording, hints, narration };
+  return { recording, hints, narration: narrateFromFilter(narration, recording.steps ?? []) };
 }
