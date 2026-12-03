@@ -16,6 +16,10 @@ The flow starts in Bank Accounts. Open a bank account and run the action "Set up
 
 The bank account must be the one in the seed data below. In codeunit "CTS-CB Assisted Bank Acc Setup", procedure `ResolveBankForBankAccount` treats a bank code already on the bank account as authoritative, and the wizard reads the bank from it. The IBAN directory lookup is used only when the code is empty or names a bank that does not exist. The seeded account has its bank code set, so the wizard uses the seeded bank without an outside lookup.
 
+The second step of the wizard lists every bank account of the company, and the account must be picked there.
+
+2026-12-03: replayed by the recorder to Finish on item 88846's environment, with the row picked by value.
+
 ## Calls
 
 All calls are `Post`, except two `HEAD` calls described at the end of this section.
@@ -62,6 +66,8 @@ The general setup import may not carry every row: the `PaymentActivation` rows c
 ## Recorder rules
 
 Do not click the consent link or the activation link. Both open another site, and that site is not reachable. Press Next to move on. Close the wizard with Finish.
+
+In the "Set up Bank Account" wizard, pick the bank account by value: a `set-current-row` step with `targetRecord.where.value: PONTO-NEW`, then `validate` `No.`. The list holds every bank account of the company and opens on its last row, so do not count rows.
 
 ## Variants
 

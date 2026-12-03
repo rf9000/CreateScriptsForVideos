@@ -22,6 +22,12 @@ describe('demo recipes', () => {
     expect(ponto.recorderRules).toContain('Next');
   });
 
+  test('the Ponto recipe tells the recorder to pick the bank account by value', () => {
+    const ponto = loadRecipes().find((r) => r.name === 'ponto-assisted-setup')!;
+    expect(ponto.recorderRules).toContain('PONTO-NEW');
+    expect(ponto.recorderRules).toMatch(/by value/i);
+  });
+
   test('status is proven only when every named recipe exists and is proven', () => {
     expect(seamStatus(['a'], [r('a', 'proven')])).toBe('proven');
     expect(seamStatus(['a', 'b'], [r('a', 'proven'), r('b', 'derived')])).toBe('derived');

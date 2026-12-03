@@ -54,6 +54,16 @@ steps:
     targetRecord:
       relative: -6                      # rows to move from the current row (negative = up)
     description: Set current row in <caption>BankAccountList</caption>
+  - type: set-current-row               # or pick the row by a value it shows
+    target:
+      - page: CTS-CB MultiBankAccAssistSetup
+      - part: SetupBankAccountList
+      - page: CTS-CB SetupMultiBankAccList
+      - repeater: BankAccountList
+    targetRecord:
+      where:
+        value: PONTO-NEW                # the recorder finds the row that shows this value and clicks it
+    description: Set current row in <caption>BankAccountList</caption>
   - type: input                         # a field in that row
     target:
       - page: CTS-CB MultiBankAccAssistSetup
@@ -154,14 +164,18 @@ Rules:
   with `invokeType: Edit`. Use a value only the seeded record has; add a second filter when one
   column is not enough.
 - After the record's card opens, `validate` a key field first (its `Code` or `No.`), before any
-  `input`. A wrong record then stops the recording at once instead of being edited.
+  `input`. A wrong record then stops the recording at once instead of being edited. The same goes
+  for a row picked by value: `validate` its key field right after the pick.
 - `page-closed` only notes that a page went away; it closes nothing. A lookup closes with its
   `LookupOk`. Any other page you leave (a card, before the next step on its list) needs a
   `close-page` step first, then its `page-closed`. Without it the card stays open and the next
   step on the list fails.
-- `set-current-row` with `relative` is for lists whose rows the demo fully owns: a wizard's list
-  part, the lines of a document the recording created. `relative` counts rows from the row that is
-  current when the list opens. Say in `notes` which row you meant.
+- `set-current-row` with `relative` is only for rows the recording itself created, such as the
+  lines of a document it just made. Every other list part, a wizard's list included, is picked by
+  value: `targetRecord: where: value: <text>`. The value is the row's key (`No.`, `Code`), and
+  only that row shows it. A list part can open on any row (the "Set up Bank Account" list opens on
+  its last), so a count from the current row is a guess. Give a step either `relative` or `where`,
+  never both. Say in `notes` which row you meant.
 - Option and enum fields take the caption shown in their dropdown (e.g. `Fixed Amount`), never a
   number: BC's engine reads a number as a position in the dropdown, which is often not the enum
   ordinal. The symbols tool lists each enum field's captions.
