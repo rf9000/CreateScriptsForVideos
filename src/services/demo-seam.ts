@@ -95,3 +95,17 @@ export function applyDemoSeam(product: ProductProfile, worktree: string, io: Dem
   for (const file of seamFiles) io.copyFile(join(filesDir, file), join(dirname(targetPath), file));
   return seam.target.replace(/\\/g, '/');
 }
+
+/** The codeunits the seam adds to the product, as `codeunit <id> "<name>"`, read from its files. */
+export function seamObjects(product: ProductProfile, io: DemoSeamIo = fsIo): string[] {
+  const seam = product.demoSeam;
+  if (!seam) throw new DemoSeamError(`product "${product.key}" has no demo seam`);
+  const filesDir = join(REPO_ROOT, seam.files);
+  return io
+    .listFiles(filesDir)
+    .sort()
+    .flatMap((file) => {
+      const match = /^\s*codeunit\s+(\d+)\s+("[^"]+")/m.exec(io.readText(join(filesDir, file)));
+      return match ? [`codeunit ${match[1]} ${match[2]}`] : [];
+    });
+}

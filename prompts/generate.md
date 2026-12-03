@@ -26,6 +26,8 @@ seam, and the PTE answers the product's HTTP calls with canned data.
 - With `demoSeam` true, the PTE holds the answering codeunit and the seed data the recipe lists, or
   that you derived from the product code when no recipe covers the flow.
 - Never change files in the product repository. The pipeline puts the seam in; you write only the PTE.
+- The seam codeunit "CTS-CB Demo Http Seam" is not in the checkout you read. The pipeline adds it
+  when it builds, so subscribe to its event `OnBeforeSend` as the skill shows.
 - If the recording script opens a recipe's start page while `demoSeam` is false, the pipeline fails
   the item. Set `demoSeam` instead of working around it.
 

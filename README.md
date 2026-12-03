@@ -42,7 +42,7 @@ A feature is often demoed before it is merged. When the work item links an activ
 - A new `branch` step runs between Activate and Deploy. It compiles and publishes the country app and every app that owns a changed file, with their in-repo dependencies, from the checkout. Test apps (`testAppSubPaths`) are never published. For a PR item the country app does not come from DemoPortal.
 - Several active PRs: the highest id wins, and the comment names the others. A PR to another branch is named and not used.
 - No active PR, but a completed PR to `main`: the feature is merged and not in a released app yet. The item is built from the newest commit on `main`, with the same `branch` step: the country app and every app the PR's merge commit changed. The comment says `Built from main, commit <sha> (PR <id> is completed).`
-- No active and no completed PR: the item uses the released apps, as before.
+- No active and no completed PR: the item uses the released apps, as before, unless it needs the demo seam (see below). Then it is built from the newest commit on `main`.
 - If a PR cannot be read, the item fails. It does not fall back to `main`. A 401 or 403 means the PAT needs the Code (Read) scope.
 - The comment says `Built from PR <id> (<branch>, commit <8 chars>).` The ledger line gets `sourceRef` (`pr:<id>@<8 chars>`), and the job board shows it.
 - To build again from newer commits, re-add the tag. `--resume` reuses the commit saved in `pipeline-state.json`. `test-item --brief` has no work item links and always uses `main`.

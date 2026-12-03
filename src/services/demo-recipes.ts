@@ -53,11 +53,11 @@ function recorderRulesOf(body: string): string {
   return (end < 0 ? rest : rest.slice(0, end)).join('\n').trim();
 }
 
-/** Every recipe file in the folder. A file with broken front matter throws, naming the file. */
+/** Every recipe file in the folder (any .md but README.md). A file with broken front matter throws, naming the file. */
 export function loadRecipes(dir: string = RECIPES_DIR, io: RecipeIo = defaultIo): Recipe[] {
   return io
     .list(dir)
-    .filter((f) => f.endsWith('.md'))
+    .filter((f) => f.endsWith('.md') && f.toLowerCase() !== 'readme.md')
     .sort()
     .map((f) => parseRecipe(f, io.read(join(dir, f))));
 }

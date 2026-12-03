@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { applyDemoSeam, DemoSeamError, patchSource, type DemoSeamIo } from '../../src/services/demo-seam.ts';
+import { applyDemoSeam, DemoSeamError, patchSource, seamObjects, type DemoSeamIo } from '../../src/services/demo-seam.ts';
 import type { DemoSeamProfile, ProductProfile } from '../../src/products/profile.ts';
 
 const fixture = readFileSync(join(import.meta.dir, '..', 'fixtures', 'demo-seam', 'HttpClient.Codeunit.al'), 'utf-8').replace(/\r\n/g, '\n');
@@ -113,5 +113,19 @@ describe('applyDemoSeam', () => {
     const before = files.get(targetPath);
     expect(() => applyDemoSeam(product(seam), wt, io)).toThrow('object id 72918824 is already used');
     expect(files.get(targetPath)).toBe(before);
+  });
+});
+
+describe('seamObjects', () => {
+  test('names the codeunits the seam files add', () => {
+    const { io } = memoryIo({});
+    expect(seamObjects(product(seam), io)).toEqual([
+      'codeunit 72918823 "CTS-CB Demo Http Response"',
+      'codeunit 72918824 "CTS-CB Demo Http Seam"',
+    ]);
+  });
+
+  test('fails when the product has no demoSeam block', () => {
+    expect(() => seamObjects(product(), memoryIo({}).io)).toThrow('product "x" has no demo seam');
   });
 });

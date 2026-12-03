@@ -1,7 +1,7 @@
 import { join, resolve } from 'path';
 import { describe, test, expect, mock } from 'bun:test';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { runPipeline, buildBrief, itemPaths, ACTIVATION_APP_ID } from '../../src/services/pipeline.ts';
+import { runPipeline, buildBrief, itemPaths, ACTIVATION_APP_ID, generateOutputSchema } from '../../src/services/pipeline.ts';
 import type { PipelineDeps, PipelineState, WorkItemContext } from '../../src/services/pipeline.ts';
 import type { ContiniaCli } from '../../src/services/continia-cli.ts';
 import type { ProductSource } from '../../src/services/product-source.ts';
@@ -28,6 +28,7 @@ const outputs: Record<string, unknown> = {
   generate: {
     status: 'success', feature: 'Merge Rules', needsBankingDemo: true,
     assumptions: ['happy path'], gaps: ['gen gap'],
+    demoSeam: false, services: [], recipes: [],
   },
   validate: { status: 'passed', blockers: [], warnings: ['val warning'] },
   deploy: { status: 'success', gaps: [] },
@@ -124,6 +125,10 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
       { dir: 'banking-w1', name: 'Continia Banking W1', dependencies: [], dependencyIds: {}, id: 'w1-app-id', application: '29.0.0.0' },
     ]),
     applyDemoSeam: mock((_product: ProductProfile, _worktree: string): string => SEAM_FILE),
+    seamObjects: mock((_product: ProductProfile): string[] => [
+      'codeunit 72918823 "CTS-CB Demo Http Response"',
+      'codeunit 72918824 "CTS-CB Demo Http Seam"',
+    ]),
     loadRecipes: mock((): Recipe[] => [PONTO_RECIPE]),
     mainSource: mock(async (_config: AppConfig, _product: ProductProfile): Promise<PrSource> => MAIN_SOURCE),
     readScript: mock((_path: string): string => '# Recording script\n\nOpen Bank Accounts.'),
@@ -1025,14 +1030,77 @@ describe('runPipeline — demo seam', () => {
     expect(promptOf(query, 'validate')).toBe('undefined');
   });
 
-  test('recipes that cannot be read fail the item', async () => {
-    const { deps, cli } = makeDeps();
+  test('recipes that cannot be read fail the item before generate runs', async () => {
+    const { deps, cli, query } = makeDeps();
     deps.loadRecipes.mockImplementation(() => {
       throw new Error('recipe x.md: front matter missing');
     });
     const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.status).toBe('failed');
     expect(result.errorMessage).toBe('demo recipes could not be read: recipe x.md: front matter missing');
+    expect(query).not.toHaveBeenCalled();
     expect(cli.createEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('the generate output must state demoSeam, services and recipes', () => {
+    const { demoSeam: _s, ...noSeam } = outputs.generate as Record<string, unknown>;
+    expect(generateOutputSchema.safeParse(noSeam).success).toBe(false);
+    const { services: _v, ...noServices } = outputs.generate as Record<string, unknown>;
+    expect(generateOutputSchema.safeParse(noServices).success).toBe(false);
+    const { recipes: _r, ...noRecipes } = outputs.generate as Record<string, unknown>;
+    expect(generateOutputSchema.safeParse(noRecipes).success).toBe(false);
+    expect(generateOutputSchema.safeParse(outputs.generate).success).toBe(true);
+  });
+
+  test('the validate brief of a seam item says the seam codeunits come with the build', async () => {
+    const query = seamQuery();
+    const { deps } = makeDeps({ query });
+    await runPipeline(testConfig(), withPr, {}, deps);
+    const validate = promptOf(query, 'validate');
+    expect(validate).toContain('codeunit 72918824 "CTS-CB Demo Http Seam"');
+    expect(validate).toContain('codeunit 72918823 "CTS-CB Demo Http Response"');
+    expect(validate).toContain('Their absence from the checkout is not a finding');
+    expect(validate).toContain('.claude/skills/demo-external-services/SKILL.md');
+    expect(deps.seamObjects.mock.calls[0]![0].key).toBe('banking');
+  });
+
+  test('seam files that cannot be read fail the item before validate', async () => {
+    const query = seamQuery();
+    const { deps, cli } = makeDeps({ query });
+    deps.seamObjects.mockImplementation(() => {
+      throw new Error('ENOENT: config/demo-seam/banking');
+    });
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result.errorMessage).toBe('demo seam could not be applied: ENOENT: config/demo-seam/banking');
+    expect(promptOf(query, 'validate')).toBe('undefined');
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('a seam item without a recipe gets the generic recorder rule', async () => {
+    const query = seamQuery({ ...seamGenerate, recipes: [] });
+    const { deps } = makeDeps({ query });
+    const result = await runPipeline(testConfig(), withPr, { mode: 'video' }, deps);
+    expect(result.status).toBe('success');
+    const recording = promptOf(query, 'recording');
+    expect(recording).toContain('## Recorder rules (demo seam)');
+    expect(recording).toContain('The answers of Ponto are canned.');
+    expect(recording).not.toContain(PONTO_RECIPE.recorderRules);
+  });
+
+  test('a seam item with a recipe gets the generic recorder rule and the recipe rules', async () => {
+    const query = seamQuery();
+    const { deps } = makeDeps({ query });
+    await runPipeline(testConfig(), withPr, { mode: 'video' }, deps);
+    const recording = promptOf(query, 'recording');
+    expect(recording).toContain('The answers of Ponto are canned.');
+    expect(recording).toContain(`### ponto-assisted-setup\n${PONTO_RECIPE.recorderRules}`);
+    expect(recording.indexOf('The answers of Ponto are canned.')).toBeLessThan(recording.indexOf(PONTO_RECIPE.recorderRules));
+  });
+
+  test('an item without seam gets no recorder rules section', async () => {
+    const { deps, query } = makeDeps();
+    await runPipeline(testConfig(), context, { mode: 'video' }, deps);
+    expect(promptOf(query, 'recording')).not.toContain('## Recorder rules (demo seam)');
   });
 
   test('an item without seam is untouched', async () => {
@@ -1040,6 +1108,7 @@ describe('runPipeline — demo seam', () => {
     const result = await runPipeline(testConfig(), context, {}, deps);
     expect(result.status).toBe('success');
     expect(deps.applyDemoSeam).not.toHaveBeenCalled();
+    expect(deps.seamObjects).not.toHaveBeenCalled();
     expect(deps.mainSource).not.toHaveBeenCalled();
     expect(deps.productSource).not.toHaveBeenCalled();
     expect(result.demoSeam).toBeUndefined();
@@ -1083,9 +1152,10 @@ describe('runPipeline — demo seam', () => {
   });
 
   test('a state file from before this change resumes as an item without seam', async () => {
+    const { demoSeam: _s, services: _v, recipes: _r, ...legacyGenerate } = outputs.generate as Record<string, unknown>;
     const saved = {
       productKey: 'banking',
-      generate: outputs.generate,
+      generate: legacyGenerate,
       validate: outputs.validate,
       profileId: 'profile-1',
       envId: 'env-1',

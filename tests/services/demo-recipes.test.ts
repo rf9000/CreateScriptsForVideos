@@ -50,6 +50,12 @@ describe('demo recipes', () => {
     expect(() => loadRecipes('x', io({ 'none.md': '# no front matter\n' }))).toThrow(/none\.md/);
   });
 
+  test('a README.md in the recipes folder is not a recipe', () => {
+    const recipe = '---\nname: a\nstatus: derived\nservices: [A]\nstartPages: [P]\n---\n';
+    const recipes = loadRecipes('x', io({ 'README.md': '# Recipes\n', 'a.md': recipe, 'Readme.md': 'notes\n' }));
+    expect(recipes.map((x) => x.name)).toEqual(['a']);
+  });
+
   test('recorderRules stops at the next heading and unknown keys are ignored', () => {
     const text = '---\nname: a\nstatus: derived\nproven: free text\nservices: [A]\nstartPages: [P]\n---\n## Recorder rules\n\nPress Next.\n\n## Variants\n\nOther.\n';
     expect(loadRecipes('x', io({ 'a.md': text }))[0]!.recorderRules).toBe('Press Next.');

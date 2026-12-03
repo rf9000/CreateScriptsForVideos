@@ -23,7 +23,7 @@ import type { ProductSource } from './product-source.ts';
 import { mainSource, sourceLabel } from './source-ref.ts';
 import type { PrSource } from './source-ref.ts';
 import { publishBranchApps } from './branch-publish.ts';
-import { applyDemoSeam } from './demo-seam.ts';
+import { applyDemoSeam, seamObjects } from './demo-seam.ts';
 import { loadRecipes, RECIPES_DIR, recipeOpenedBy, seamStatus } from './demo-recipes.ts';
 import type { Recipe } from './demo-recipes.ts';
 
@@ -64,9 +64,9 @@ export const generateOutputSchema = z.object({
   assumptions: z.array(z.string()),
   gaps: z.array(z.string()),
   errorMessage: z.string().optional().describe('Required when status is failed'),
+  // Required, no defaults: an omitted field must not turn a seam flow into an ordinary item.
   demoSeam: z
     .boolean()
-    .default(false)
     .describe(
       'True when the flow the script shows cannot go on without an answer from a party the customer has their own ' +
         'agreement with (a bank, Ponto, a payment service provider): the consent, authentication, account-list and ' +
@@ -76,11 +76,9 @@ export const generateOutputSchema = z.object({
     ),
   services: z
     .array(z.string())
-    .default([])
     .describe('The outside services whose answers are canned, e.g. ["Ponto"]. Empty when demoSeam is false'),
   recipes: z
     .array(z.string())
-    .default([])
     .describe('Names of the demo-external-services recipes used. Empty when every answer was derived'),
 });
 
@@ -103,11 +101,14 @@ export const deployOutputSchema = z.object({
 });
 
 type GenerateOutput = z.infer<typeof generateOutputSchema>;
+/** The saved generate output; a state file from before the demo seam has no seam fields. */
+type SavedGenerate = Omit<GenerateOutput, 'demoSeam' | 'services' | 'recipes'> &
+  Partial<Pick<GenerateOutput, 'demoSeam' | 'services' | 'recipes'>>;
 type ValidateOutput = z.infer<typeof validateOutputSchema>;
 
 /** What is saved between steps. Never holds credentials. */
 export interface PipelineState {
-  generate?: GenerateOutput;
+  generate?: SavedGenerate;
   validate?: ValidateOutput;
   profileId?: string;
   envId?: string;
@@ -155,6 +156,8 @@ export interface PipelineDeps {
   publishBranchApps: typeof publishBranchApps;
   /** Inserts the demo seam into a checkout; returns the repo-relative path of the patched file. */
   applyDemoSeam: (product: ProductProfile, worktree: string) => string;
+  /** The codeunits the demo seam adds to the product, as `codeunit <id> "<name>"`. */
+  seamObjects: (product: ProductProfile) => string[];
   /** The recipes of the demo-external-services skill. */
   loadRecipes: () => Recipe[];
   /** The newest commit on main, for a seam item without a pull request. */
@@ -168,6 +171,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   productSource: (config) => createProductSource(config),
   publishBranchApps,
   applyDemoSeam: (product, worktree) => applyDemoSeam(product, worktree),
+  seamObjects: (product) => seamObjects(product),
   loadRecipes: () => loadRecipes(join(import.meta.dir, '..', '..', RECIPES_DIR)),
   mainSource: (config, product) => mainSource(config, product),
   readScript: (path) => readFileSync(path, 'utf-8'),
@@ -283,21 +287,28 @@ function envName(context: WorkItemContext, seam: boolean): string {
 }
 
 /** Tells the validate stage what a seam PTE must answer and seed. */
-function seamValidateBlock(services: string[], names: string[]): string {
+function seamValidateBlock(services: string[], names: string[], objects: string[]): string {
   return [
     '## Demo seam',
     `This item is built with the demo seam: answers from ${services.join(', ') || 'outside services'} are canned.`,
     `Recipes: ${names.length ? names.join(', ') : 'none (every answer was derived from the product code)'} ` +
       `(in ${RECIPES_DIR}).`,
     'Check the PTE against each recipe: every call the recipe lists is answered, and every seed table it lists is filled.',
+    `The pipeline adds ${objects.join(' and ')} to the product when it builds, after this stage. ` +
+      'They are not in the checkout. Their absence from the checkout is not a finding. ' +
+      "Do not remove or change the PTE's subscriber to the seam event `OnBeforeSend` because of it. " +
+      "The event's signature is in .claude/skills/demo-external-services/SKILL.md.",
   ].join('\n');
 }
 
-/** The recorder rules of the named recipes that have a file; empty when none has. */
-function recorderRulesBlock(names: string[], recipes: Recipe[]): string {
+/** The recorder rules of a seam item: one generic rule, then the rules of each named recipe that has a file. */
+function recorderRulesBlock(services: string[], names: string[], recipes: Recipe[]): string {
   const found = recipes.filter((r) => names.includes(r.name) && r.recorderRules);
-  if (!found.length) return '';
-  return ['## Recorder rules (demo seam)', ...found.map((r) => `### ${r.name}\n${r.recorderRules}`)].join('\n\n');
+  const generic =
+    `The answers of ${services.join(', ') || 'the outside services'} are canned. ` +
+    'Do not add a step that follows a link out of Business Central. ' +
+    'Where a page offers a link to the outside party, press Next instead.';
+  return ['## Recorder rules (demo seam)', generic, ...found.map((r) => `### ${r.name}\n${r.recorderRules}`)].join('\n\n');
 }
 
 export interface PipelineOptions {
@@ -415,6 +426,13 @@ export async function runPipeline(
     return failed(`product "${product.key}" needs required products, which is not supported yet`);
   }
   state.productKey = product.key;
+  // The recipes too: every item needs them for the backstop after generate, and an unreadable
+  // folder should fail here, before generate is paid for. Later uses read the cache.
+  try {
+    loadedRecipes();
+  } catch (err) {
+    return failed(`demo recipes could not be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   // A pull request is built from its own worktree, which stands in for the product repo all run.
   let productSource = source ? deps.productSource(config) : undefined;
@@ -482,12 +500,7 @@ export async function runPipeline(
     }
 
     // Demo seam, on every run: a resume may come from a state file written before the seam.
-    let allRecipes: Recipe[];
-    try {
-      allRecipes = loadedRecipes();
-    } catch (err) {
-      return failed(`demo recipes could not be read: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    const allRecipes = loadedRecipes();
     if (!state.generate.demoSeam) {
       // Backstop: a flow that needs canned answers would otherwise give a short video without a word.
       let script: string;
@@ -542,13 +555,20 @@ export async function runPipeline(
     // B. Validate: blocking gate; the stage fixes and re-validates on its own.
     if (state.validate?.status !== 'passed') {
       enter('validate');
+      let seamBlock = '';
+      if (state.generate.demoSeam) {
+        try {
+          const objects = deps.seamObjects(product);
+          seamBlock = seamValidateBlock(state.generate.services ?? [], state.generate.recipes ?? [], objects);
+        } catch (err) {
+          return failed(`demo seam could not be applied: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       const run = await runAgentStage(
         config,
         'validate',
         ['invariants', 'validate'],
-        state.generate.demoSeam
-          ? `${brief}\n\n${where}\n\n${seamValidateBlock(state.generate.services ?? [], state.generate.recipes ?? [])}`
-          : `${brief}\n\n${where}`,
+        seamBlock ? `${brief}\n\n${where}\n\n${seamBlock}` : `${brief}\n\n${where}`,
         validateOutputSchema,
         deps.stageDeps,
         readDirs,
@@ -709,7 +729,9 @@ export async function runPipeline(
           `- Write: ${join(itemDir, 'recording.yml')} and ${join(itemDir, 'narration.yml')}`,
           `- Look up a page's real names: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>"\``,
           `- Check your recording: \`bun src/cli/index.ts recording-check "${itemDir}" "${paths.ptePath}"\``,
-          ...(state.generate.demoSeam ? [recorderRulesBlock(state.generate.recipes ?? [], loadedRecipes())] : []),
+          ...(state.generate.demoSeam
+            ? [recorderRulesBlock(state.generate.services ?? [], state.generate.recipes ?? [], loadedRecipes())]
+            : []),
         ].filter(Boolean).join('\n\n');
         const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps, readDirs);
         if (!record(run)) return videoFailed(run.error);

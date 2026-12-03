@@ -69,7 +69,7 @@ Report `demoSeam: true` and `recipes: []`. The item then counts as `derived`. Do
 
 ## Recipe file format
 
-A recipe is a Markdown file in `recipes/`. Its front matter has these keys:
+A recipe is a Markdown file in `recipes/`. Every `.md` file there except `README.md` is a recipe and must have valid front matter; a file the pipeline cannot read fails every item. Its front matter has these keys:
 
 - `name`: the recipe name, equal to the file name without `.md`.
 - `status`: `proven` or `derived`.
