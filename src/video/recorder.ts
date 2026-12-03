@@ -229,6 +229,8 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           }
           entry.editableWaitMs = Date.now() - t1;
         }
+        // A row named by a value it shows is picked by the recorder (look, click), not by the engine.
+        const rowValue = rowValueOf(step);
         const tStaging = Date.now();
         if (!passive) {
           // Staging only frames the shot; if it fails, the step still runs.
@@ -253,7 +255,9 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
             entry.visibleBefore = await visibility(target);
             if (target && step.target?.some((t) => t['repeater'])) entry.gridTarget = await describeGridTarget(target);
             const box = target ? await target.boundingBox().catch(() => null) : null;
-            if (box) {
+            // A row pick by value moves the cursor to its own row: a click shown here, on the row
+            // that is current before the pick, would point at the wrong row.
+            if (box && rowValue === undefined) {
               // On fields, rest the cursor near the right end so it doesn't cover the typed text.
               const onField = step.target?.some((t) => t['field']) && box.width > 60;
               await animateClick(page, onField ? box.x + box.width - 28 : box.x + box.width / 2, box.y + box.height / 2);
@@ -279,9 +283,11 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           committedByTyping = shown !== undefined && sameValue(shown, step.value);
           entry.staging.push(committedByTyping ? 'typed and committed' : `typed, but the field shows "${shown ?? '?'}"; engine plays the step`);
         }
-        // A row named by a value it shows is picked by the recorder (look, click), not by the engine.
-        const rowValue = rowValueOf(step);
-        if (rowValue !== undefined) entry.error = await pickRowByValue(page, rowValue, entry.staging);
+        if (rowValue !== undefined) {
+          const pick = await pickRowByValue(page, rowValue, entry.staging);
+          entry.error = pick.error;
+          if (pick.cursor) entry.cursor = 'found';
+        }
         const enginePlaysStep = !committedByTyping && rowValue === undefined;
         if (enginePlaysStep) {
           try {

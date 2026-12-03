@@ -45,20 +45,11 @@ steps:
       - action: Action76
     description: Invoke <caption>Statistics</caption>
   # Shapes below are from BC's own recorder (spikes/replay-video/recordings/real-banksapi-connect.yml).
-  - type: set-current-row               # pick a row in a list part before editing it
+  - type: set-current-row               # pick a row in a list part before editing it: by a value it shows
     target:
       - page: CTS-CB MultiBankAccAssistSetup
       - part: SetupBankAccountList      # the part control on the host page, from the symbols
       - page: CTS-CB SetupMultiBankAccList   # the part's own page, right after the part
-      - repeater: BankAccountList
-    targetRecord:
-      relative: -6                      # rows to move from the current row (negative = up)
-    description: Set current row in <caption>BankAccountList</caption>
-  - type: set-current-row               # or pick the row by a value it shows
-    target:
-      - page: CTS-CB MultiBankAccAssistSetup
-      - part: SetupBankAccountList
-      - page: CTS-CB SetupMultiBankAccList
       - repeater: BankAccountList
     targetRecord:
       where:
@@ -73,6 +64,15 @@ steps:
       - field: CommunicationType
     value: Direct                       # option/enum fields take the caption, never a number
     description: Input <value>Direct</value> into <caption>Communication Type</caption>
+  - type: set-current-row               # by count: only for rows this recording created (a document's lines)
+    target:
+      - page: <document page>
+      - part: <lines part>
+      - page: <the lines part's page>
+      - repeater: <lines repeater>
+    targetRecord:
+      relative: -1                      # rows to move from the current row (negative = up)
+    description: Set current row in <caption>Lines</caption>
   - type: invoke                        # a lookup: open it, the list shows, OK picks the current row
     target:
       - page: CTS-CB MultiBankAccAssistSetup
@@ -173,9 +173,10 @@ Rules:
 - `set-current-row` with `relative` is only for rows the recording itself created, such as the
   lines of a document it just made. Every other list part, a wizard's list included, is picked by
   value: `targetRecord: where: value: <text>`. The value is the row's key (`No.`, `Code`), and
-  only that row shows it. A list part can open on any row (the "Set up Bank Account" list opens on
-  its last), so a count from the current row is a guess. Give a step either `relative` or `where`,
-  never both. Say in `notes` which row you meant.
+  only that row shows it. Quote a value that looks like a number or a boolean (`value: "0010"`):
+  the recorder compares text. A list part can open on any row (the "Set up Bank Account" list opens
+  on its last), so a count from the current row is a guess. Give a step either `relative` or
+  `where`, never both. Say in `notes` which row you meant.
 - Option and enum fields take the caption shown in their dropdown (e.g. `Fixed Amount`), never a
   number: BC's engine reads a number as a position in the dropdown, which is often not the enum
   ordinal. The symbols tool lists each enum field's captions.

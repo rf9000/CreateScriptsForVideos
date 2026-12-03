@@ -32,13 +32,18 @@ export async function injectCursor(page: Page): Promise<void> {
   );
 }
 
-/** Glide to page-level coordinates and show the click ripple. */
-export async function animateClick(page: Page, x: number, y: number): Promise<void> {
+/** Glide to page-level coordinates, without a click ripple. */
+export async function glideCursor(page: Page, x: number, y: number): Promise<void> {
   await page.evaluate(({ x, y }) => {
     const cursor = document.getElementById('demo-cursor');
     if (cursor) cursor.style.transform = `translate(${x}px, ${y}px)`;
   }, { x, y });
   await page.waitForTimeout(MOVE_MS + 50);
+}
+
+/** Glide to page-level coordinates and show the click ripple. */
+export async function animateClick(page: Page, x: number, y: number): Promise<void> {
+  await glideCursor(page, x, y);
   await page.evaluate(() => {
     const ring = document.getElementById('demo-cursor-ring');
     if (!ring) return;

@@ -29,7 +29,7 @@ const EDGE_MARGIN = 80;
 
 const FASTTAB_HEADER = 'span[role=button].ms-nav-columns-caption';
 const SHOW_MORE = 'button.show-more-fields-button';
-const SCROLLERS = '.ms-nav-scrollable, .freeze-pane-scrollbar';
+export const SCROLLERS = '.ms-nav-scrollable, .freeze-pane-scrollbar';
 
 /** The caption shown to the user, from the step description (<caption>New</caption>). */
 export function shownCaption(step: Step): string | undefined {
