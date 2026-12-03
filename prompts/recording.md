@@ -180,16 +180,9 @@ Rules:
   external service returns (bank information lookup, exchange rates); a wrong guess fails the video.
 - Keep it to the flow the recording script shows; no extra navigation.
 - When the brief has a `## Recorder rules (demo seam)` section, follow it. It says what not to click
-  and what to wait for in a flow whose outside answers are canned.
+  in a flow whose outside answers are canned.
 - In a demo seam flow, never add a step that follows a link out of Business Central: the site it
   opens is not reachable, and the canned answers carry no working link.
-- `wait` is allowed for what a recorder rule says to wait for. It is a passive step: the replay
-  adds no cursor movement and no pause for it.
-
-  ```yaml
-  - type: wait
-    time: 10
-  ```
 - Write no step for "switch to edit mode" (the pencil on a card): the first `input` makes the card
   editable. There is no action to invoke for it, and a step that names one fails the video.
 
