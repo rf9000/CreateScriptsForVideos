@@ -206,6 +206,8 @@ export interface ScriptResult {
   video?: { ok: boolean; path?: string; error?: string; notes?: string[] };
   /** The pull request the demo was built from. Absent = main. */
   source?: PrSource;
+  /** Set for an item built with the demo seam: which answers are canned, and from which recipes. */
+  demoSeam?: { services: string[]; recipes: string[]; status: 'proven' | 'derived' };
 }
 
 /** What a tagged item asks for. `video` is a superset of `script`. */

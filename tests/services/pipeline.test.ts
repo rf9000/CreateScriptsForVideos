@@ -6,6 +6,9 @@ import type { PipelineDeps, PipelineState, WorkItemContext } from '../../src/ser
 import type { ContiniaCli } from '../../src/services/continia-cli.ts';
 import type { ProductSource } from '../../src/services/product-source.ts';
 import type { PrSource } from '../../src/services/source-ref.ts';
+import { SourceError } from '../../src/services/source-ref.ts';
+import { DemoSeamError } from '../../src/services/demo-seam.ts';
+import type { Recipe } from '../../src/services/demo-recipes.ts';
 import type { BranchPublishArgs, BranchPublishDeps, BranchPublishResult } from '../../src/services/branch-publish.ts';
 import type { AppConfig } from '../../src/types/index.ts';
 import type { QueryFn } from '../../src/services/agent-stage.ts';
@@ -80,6 +83,16 @@ function fakeProductSource() {
   };
 }
 
+const SEAM_FILE = 'base-application/Communication/Decoupled HTTP/HttpClient.Codeunit.al';
+const MAIN_SOURCE: PrSource = { sourceBranch: 'main', targetBranch: 'main', headCommit: 'main0123456789' };
+const PONTO_RECIPE: Recipe = {
+  name: 'ponto-assisted-setup',
+  status: 'proven',
+  services: ['Ponto'],
+  startPages: ['Set up Ponto'],
+  recorderRules: 'Do not click Cancel while the consent page loads.',
+};
+
 function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<typeof stageQuery>; saved?: PipelineState } = {}) {
   const store = new Map<string, PipelineState>();
   const cli = opts.cli ?? fakeCli();
@@ -105,11 +118,15 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     alignActivationApp: mock(async (_cli: unknown, _envId: string, _ptePath: string): Promise<string | undefined> => '29.0.0.0'),
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
-    discoverApps: mock(() => [
+    discoverApps: mock((_repoPath: string) => [
       { dir: 'base-application', name: 'Continia Banking', dependencies: [], dependencyIds: {}, application: '29.0.0.0', platform: '29.0.0.0' },
       { dir: 'banking-dk', name: 'Continia Banking DK', dependencies: [], dependencyIds: {}, id: 'dk-app-id', application: '29.0.0.0' },
       { dir: 'banking-w1', name: 'Continia Banking W1', dependencies: [], dependencyIds: {}, id: 'w1-app-id', application: '29.0.0.0' },
     ]),
+    applyDemoSeam: mock((_product: ProductProfile, _worktree: string): string => SEAM_FILE),
+    loadRecipes: mock((): Recipe[] => [PONTO_RECIPE]),
+    mainSource: mock(async (_config: AppConfig, _product: ProductProfile): Promise<PrSource> => MAIN_SOURCE),
+    readScript: mock((_path: string): string => '# Recording script\n\nOpen Bank Accounts.'),
   } satisfies PipelineDeps;
   return { deps, cli, query, store, source };
 }
@@ -832,5 +849,202 @@ describe('runPipeline — pull request source', () => {
     expect(source.checkout).not.toHaveBeenCalled();
     expect(deps.publishBranchApps).not.toHaveBeenCalled();
     expect(result.source).toBeUndefined();
+  });
+});
+
+describe('runPipeline — demo seam', () => {
+  const pr: PrSource = { prId: 63104, sourceBranch: 'feature/ponto', targetBranch: 'main', headCommit: '0123456789abcdef0123' };
+  const withPr: WorkItemContext = { ...context, source: pr };
+  const banking = testProducts().find((p) => p.key === 'banking')!;
+  const seamGenerate = {
+    ...(outputs.generate as object),
+    demoSeam: true,
+    services: ['Ponto'],
+    recipes: ['ponto-assisted-setup'],
+  };
+  const seamQuery = (generate: unknown = seamGenerate) => stageQuery({ ...outputs, generate });
+
+  /** The prompt the given stage got. */
+  function promptOf(query: ReturnType<typeof stageQuery>, stage: string): string {
+    const call = query.mock.calls.find((c) =>
+      (c[0].options.systemPrompt as { append: string }).append.includes(`<${stage}>`),
+    );
+    return String(call?.[0].prompt);
+  }
+
+  test('a seam item with a pull request: seam is applied after restore and before the publish', async () => {
+    const { deps, source } = makeDeps({ query: seamQuery() });
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result.status).toBe('success');
+    expect(deps.applyDemoSeam).toHaveBeenCalledTimes(1);
+    expect(deps.applyDemoSeam.mock.calls[0]![1]).toBe(WORKTREE);
+    expect(source.restore.mock.invocationCallOrder[0]!).toBeLessThan(deps.applyDemoSeam.mock.invocationCallOrder[0]!);
+    expect(deps.applyDemoSeam.mock.invocationCallOrder[0]!).toBeLessThan(deps.publishBranchApps.mock.invocationCallOrder[0]!);
+    expect(deps.publishBranchApps.mock.calls[0]![1].changedFiles).toEqual([...CHANGED, SEAM_FILE]);
+    expect(deps.mainSource).not.toHaveBeenCalled();
+  });
+
+  test('a seam item without a pull request is checked out from the newest main after generate', async () => {
+    const query = seamQuery();
+    const { deps, source, store } = makeDeps({ query });
+    const seen: string[] = [];
+    const result = await runPipeline(testConfig(), context, { onStage: (s) => seen.push(s) }, deps);
+
+    expect(result.status).toBe('success');
+    expect(deps.mainSource).toHaveBeenCalledTimes(1);
+    expect(deps.mainSource.mock.invocationCallOrder[0]!).toBeGreaterThan(query.mock.invocationCallOrder[0]!);
+    expect(deps.mainSource.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[1]!);
+    expect(source.checkout).toHaveBeenCalledTimes(1);
+    expect(source.checkout.mock.calls[0]!.slice(1)).toEqual([42, MAIN_SOURCE]);
+    expect(deps.discoverApps.mock.calls.map((c) => c[0])).toEqual([banking.repoPath, WORKTREE]);
+    expect(seen).toEqual(['profile', 'generate', 'validate', 'provision', 'activate', 'branch', 'deploy', 'verify']);
+
+    // Validate and deploy work on the worktree.
+    expect(promptOf(query, 'validate')).toContain(`- continia-banking repo (read-only): ${WORKTREE}`);
+    expect((query.mock.calls[2]![0].options.additionalDirectories as string[])[0]).toBe(WORKTREE);
+    expect(deps.publishBranchApps.mock.calls[0]![1]).toMatchObject({ repoPath: WORKTREE, changedFiles: [...CHANGED, SEAM_FILE] });
+
+    expect([...store.values()].pop()!.source?.headCommit).toBe('main0123456789');
+    expect(result.source).toEqual(MAIN_SOURCE);
+    expect(result.source?.prId).toBeUndefined();
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('resume of a seam item without a pull request builds the saved commit', async () => {
+    const saved: PipelineState = {
+      productKey: 'banking',
+      generate: seamGenerate as PipelineState['generate'],
+      source: { sourceBranch: 'main', targetBranch: 'main', headCommit: 'old' },
+    };
+    const { deps, source } = makeDeps({ query: seamQuery(), saved });
+    const result = await runPipeline(testConfig(), context, { resume: true }, deps);
+    expect(result.status).toBe('success');
+    expect(deps.mainSource).not.toHaveBeenCalled();
+    expect(source.checkout).toHaveBeenCalledTimes(1);
+    expect(source.checkout.mock.calls[0]![2].headCommit).toBe('old');
+    expect(deps.applyDemoSeam).toHaveBeenCalledTimes(1);
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('a seam item fails before provisioning when it cannot be built from source', async () => {
+    const { deps, cli, source } = makeDeps({ query: seamQuery() });
+    deps.mainSource.mockImplementation(async () => {
+      throw new SourceError('the demo seam needs a build from source, and PR_BRANCH_DEMOS is false');
+    });
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('the demo seam needs a build from source, and PR_BRANCH_DEMOS is false');
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+    expect(source.checkout).not.toHaveBeenCalled();
+    expect(source.release).not.toHaveBeenCalled();
+  });
+
+  test('a failed late checkout fails the item and releases once', async () => {
+    const { deps, cli, source } = makeDeps({ query: seamQuery() });
+    source.checkout.mockImplementation(async () => {
+      throw new Error('git fetch failed');
+    });
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.errorMessage).toBe('checkout of main failed: git fetch failed');
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('a seam that cannot be applied fails the item', async () => {
+    const { deps, source } = makeDeps({ query: seamQuery() });
+    deps.applyDemoSeam.mockImplementation(() => {
+      throw new DemoSeamError('procedure Head not found');
+    });
+    const result = await runPipeline(testConfig(), withPr, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('demo seam could not be applied: procedure Head not found');
+    expect(deps.publishBranchApps).not.toHaveBeenCalled();
+    expect(source.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('the script opens a recipe start page while demoSeam is false: the item fails after generate', async () => {
+    const { deps, query } = makeDeps();
+    deps.readScript.mockImplementation(() => '3. In the Banking Setup, choose Set up Ponto to start the wizard.');
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('the script opens Set up Ponto, which needs the demo seam (recipe ponto-assisted-setup)');
+    expect(deps.readScript).toHaveBeenCalledWith(itemPaths(testConfig(), 42).scriptPath);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(promptOf(query, 'validate')).toBe('undefined');
+  });
+
+  test('recipes that cannot be read fail the item', async () => {
+    const { deps, cli } = makeDeps();
+    deps.loadRecipes.mockImplementation(() => {
+      throw new Error('recipe x.md: front matter missing');
+    });
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.errorMessage).toBe('demo recipes could not be read: recipe x.md: front matter missing');
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('an item without seam is untouched', async () => {
+    const { deps, cli, query } = makeDeps();
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.status).toBe('success');
+    expect(deps.applyDemoSeam).not.toHaveBeenCalled();
+    expect(deps.mainSource).not.toHaveBeenCalled();
+    expect(deps.productSource).not.toHaveBeenCalled();
+    expect(result.demoSeam).toBeUndefined();
+    expect(cli.createEnvironment).toHaveBeenCalledWith('Demo #42 Demo merge rules', 'profile-1');
+    expect(promptOf(query, 'validate')).not.toContain('## Demo seam');
+  });
+
+  test('the environment of a seam item is named with the suffix', async () => {
+    for (const itemTitle of ['Ponto onboarding', 'x'.repeat(100)]) {
+      const { deps, cli } = makeDeps({ query: seamQuery() });
+      await runPipeline(testConfig(), { ...withPr, itemTitle }, {}, deps);
+      const name = String(cli.createEnvironment.mock.calls[0]![0]);
+      expect(name.endsWith(' (demo seam)')).toBe(true);
+      expect(name.length).toBeLessThanOrEqual(60);
+      expect(name.startsWith('Demo #42 ')).toBe(true);
+    }
+  });
+
+  test('the result carries the seam status', async () => {
+    const proven = makeDeps({ query: seamQuery() });
+    const result = await runPipeline(testConfig(), withPr, {}, proven.deps);
+    expect(result.demoSeam).toEqual({ services: ['Ponto'], recipes: ['ponto-assisted-setup'], status: 'proven' });
+
+    const derived = makeDeps({ query: seamQuery({ ...seamGenerate, recipes: ['nope'] }) });
+    const other = await runPipeline(testConfig(), withPr, {}, derived.deps);
+    expect(other.demoSeam).toEqual({ services: ['Ponto'], recipes: ['nope'], status: 'derived' });
+  });
+
+  test('validate and recording briefs of a seam item name the recipes', async () => {
+    const query = seamQuery();
+    const { deps } = makeDeps({ query });
+    const result = await runPipeline(testConfig(), withPr, { mode: 'video' }, deps);
+    expect(result.status).toBe('success');
+    const validate = promptOf(query, 'validate');
+    expect(validate).toContain('## Demo seam');
+    expect(validate).toContain('ponto-assisted-setup');
+    expect(validate).toContain('Ponto');
+    const recording = promptOf(query, 'recording');
+    expect(recording).toContain('## Recorder rules (demo seam)');
+    expect(recording).toContain(PONTO_RECIPE.recorderRules);
+  });
+
+  test('a state file from before this change resumes as an item without seam', async () => {
+    const saved = {
+      productKey: 'banking',
+      generate: outputs.generate,
+      validate: outputs.validate,
+      profileId: 'profile-1',
+      envId: 'env-1',
+      activated: true,
+    } as PipelineState;
+    const { deps } = makeDeps({ saved });
+    const result = await runPipeline(testConfig(), context, { resume: true }, deps);
+    expect(result.status).toBe('success');
+    expect(deps.applyDemoSeam).not.toHaveBeenCalled();
+    expect(deps.mainSource).not.toHaveBeenCalled();
+    expect(deps.productSource).not.toHaveBeenCalled();
+    expect(result.demoSeam).toBeUndefined();
   });
 });

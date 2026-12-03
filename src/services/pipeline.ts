@@ -20,9 +20,12 @@ import { alignActivationApp, enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
 import { createProductSource } from './product-source.ts';
 import type { ProductSource } from './product-source.ts';
-import { sourceLabel } from './source-ref.ts';
+import { mainSource, sourceLabel } from './source-ref.ts';
 import type { PrSource } from './source-ref.ts';
 import { publishBranchApps } from './branch-publish.ts';
+import { applyDemoSeam } from './demo-seam.ts';
+import { loadRecipes, RECIPES_DIR, recipeOpenedBy, seamStatus } from './demo-recipes.ts';
+import type { Recipe } from './demo-recipes.ts';
 
 /**
  * The per-item pipeline. LLM stages (generate, validate, deploy) each run as a
@@ -61,6 +64,24 @@ export const generateOutputSchema = z.object({
   assumptions: z.array(z.string()),
   gaps: z.array(z.string()),
   errorMessage: z.string().optional().describe('Required when status is failed'),
+  demoSeam: z
+    .boolean()
+    .default(false)
+    .describe(
+      'True when the flow the script shows cannot go on without an answer from a party the customer has their own ' +
+        'agreement with (a bank, Ponto, a payment service provider): the consent, authentication, account-list and ' +
+        'activation calls of an onboarding or connection flow. False for services that already answer in a demo ' +
+        'environment (bank information lookup, exchange rates, setup data import), and when the outside call is not ' +
+        'on the path the script shows',
+    ),
+  services: z
+    .array(z.string())
+    .default([])
+    .describe('The outside services whose answers are canned, e.g. ["Ponto"]. Empty when demoSeam is false'),
+  recipes: z
+    .array(z.string())
+    .default([])
+    .describe('Names of the demo-external-services recipes used. Empty when every answer was derived'),
 });
 
 export const validateOutputSchema = z.object({
@@ -132,6 +153,13 @@ export interface PipelineDeps {
   /** Worktrees of pull requests; created only for a run with a source. */
   productSource: (config: AppConfig) => ProductSource;
   publishBranchApps: typeof publishBranchApps;
+  /** Inserts the demo seam into a checkout; returns the repo-relative path of the patched file. */
+  applyDemoSeam: (product: ProductProfile, worktree: string) => string;
+  /** The recipes of the demo-external-services skill. */
+  loadRecipes: () => Recipe[];
+  /** The newest commit on main, for a seam item without a pull request. */
+  mainSource: (config: AppConfig, product: ProductProfile) => Promise<PrSource>;
+  readScript: (path: string) => string;
 }
 
 export const defaultPipelineDeps: PipelineDeps = {
@@ -139,6 +167,10 @@ export const defaultPipelineDeps: PipelineDeps = {
   cli: (config) => createContiniaCli(config),
   productSource: (config) => createProductSource(config),
   publishBranchApps,
+  applyDemoSeam: (product, worktree) => applyDemoSeam(product, worktree),
+  loadRecipes: () => loadRecipes(join(import.meta.dir, '..', '..', RECIPES_DIR)),
+  mainSource: (config, product) => mainSource(config, product),
+  readScript: (path) => readFileSync(path, 'utf-8'),
   waitForRunning,
   loadState: (path) =>
     existsSync(path) ? (JSON.parse(readFileSync(path, 'utf-8')) as PipelineState) : undefined,
@@ -245,8 +277,27 @@ function pathsBlock(config: AppConfig, product: ProductProfile, repoPath: string
   ].join('\n');
 }
 
-function envName(context: WorkItemContext): string {
-  return `Demo #${context.itemId} ${context.itemTitle}`.slice(0, 60).trim();
+function envName(context: WorkItemContext, seam: boolean): string {
+  const suffix = seam ? ' (demo seam)' : '';
+  return `${`Demo #${context.itemId} ${context.itemTitle}`.slice(0, 60 - suffix.length).trim()}${suffix}`;
+}
+
+/** Tells the validate stage what a seam PTE must answer and seed. */
+function seamValidateBlock(services: string[], names: string[]): string {
+  return [
+    '## Demo seam',
+    `This item is built with the demo seam: answers from ${services.join(', ') || 'outside services'} are canned.`,
+    `Recipes: ${names.length ? names.join(', ') : 'none (every answer was derived from the product code)'} ` +
+      `(in ${RECIPES_DIR}).`,
+    'Check the PTE against each recipe: every call the recipe lists is answered, and every seed table it lists is filled.',
+  ].join('\n');
+}
+
+/** The recorder rules of the named recipes that have a file; empty when none has. */
+function recorderRulesBlock(names: string[], recipes: Recipe[]): string {
+  const found = recipes.filter((r) => names.includes(r.name) && r.recorderRules);
+  if (!found.length) return '';
+  return ['## Recorder rules (demo seam)', ...found.map((r) => `### ${r.name}\n${r.recorderRules}`)].join('\n\n');
 }
 
 export interface PipelineOptions {
@@ -290,7 +341,18 @@ export async function runPipeline(
   // The source is fixed by the first attempt: a resume builds the commit its environment has.
   // A state file without one was a run on main.
   if (!loaded && context.source) state.source = context.source;
-  const source = state.source;
+  // A seam item without a pull request gets its source after generate (newest main).
+  let source = state.source;
+  // Read after generate; until then a seam item counts as derived.
+  let recipes: Recipe[] = [];
+
+  const seam = () => {
+    const generated = state.generate;
+    if (!generated?.demoSeam) return undefined;
+    // A state file from before the seam has none of these fields.
+    const names = generated.recipes ?? [];
+    return { services: generated.services ?? [], recipes: names, status: seamStatus(names, recipes) };
+  };
 
   const base = () => ({
     scriptPath: paths.scriptPath,
@@ -305,6 +367,7 @@ export async function runPipeline(
     stages,
     costUsd: stages.reduce((sum, s) => sum + s.costUsd, 0),
     ...(source ? { source } : {}),
+    ...(seam() ? { demoSeam: seam() } : {}),
   });
 
   const failed = async (errorMessage: string): Promise<ScriptResult> => {
@@ -347,7 +410,7 @@ export async function runPipeline(
   state.productKey = product.key;
 
   // A pull request is built from its own worktree, which stands in for the product repo all run.
-  const productSource = source ? deps.productSource(config) : undefined;
+  let productSource = source ? deps.productSource(config) : undefined;
   let repoPath = product.repoPath;
   if (source && productSource) {
     try {
@@ -359,10 +422,10 @@ export async function runPipeline(
     }
   }
   try {
-    const readDirs = [repoPath];
+    let readDirs = [repoPath];
 
-    const productApps = deps.discoverApps(repoPath);
-    const countryDir = countryAppDir(productApps, product, config.envLocalization);
+    let productApps = deps.discoverApps(repoPath);
+    let countryDir = countryAppDir(productApps, product, config.envLocalization);
     if (!state.envId && !state.profileId) {
       enter('profile');
       try {
@@ -386,7 +449,7 @@ export async function runPipeline(
     }
 
     const brief = buildBrief(context, source);
-    const where = pathsBlock(config, product, repoPath, paths);
+    let where = pathsBlock(config, product, repoPath, paths);
 
     // A. Generate: research, PTE, recording script.
     if (!state.generate) {
@@ -411,6 +474,40 @@ export async function runPipeline(
       save();
     }
 
+    // Demo seam, on every run: a resume may come from a state file written before the seam.
+    try {
+      recipes = deps.loadRecipes();
+    } catch (err) {
+      return failed(`demo recipes could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!state.generate.demoSeam) {
+      // Backstop: a flow that needs canned answers would otherwise give a short video without a word.
+      const opened = recipeOpenedBy(deps.readScript(paths.scriptPath), recipes);
+      if (opened) {
+        return failed(`the script opens ${opened.page}, which needs the demo seam (recipe ${opened.recipe.name})`);
+      }
+    } else if (!state.source) {
+      // A seam item is built from source; without a pull request that is the newest main.
+      try {
+        state.source = await deps.mainSource(config, product);
+      } catch (err) {
+        return failed(err instanceof Error ? err.message : String(err));
+      }
+      save();
+      source = state.source;
+      productSource = deps.productSource(config);
+      try {
+        repoPath = await productSource.checkout(product, context.itemId, source);
+      } catch (err) {
+        // The finally below releases it, as it does every checkout.
+        return failed(`checkout of ${sourceLabel(source)} failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      readDirs = [repoPath];
+      productApps = deps.discoverApps(repoPath);
+      countryDir = countryAppDir(productApps, product, config.envLocalization);
+      where = pathsBlock(config, product, repoPath, paths);
+    }
+
     // The PTE sees internal objects only with the identity the product repo grants
     // through internalsVisibleTo. Enforced in code on every run, resumes included,
     // so an older or slightly wrong app.json never reaches deploy.
@@ -430,7 +527,9 @@ export async function runPipeline(
         config,
         'validate',
         ['invariants', 'validate'],
-        `${brief}\n\n${where}`,
+        state.generate.demoSeam
+          ? `${brief}\n\n${where}\n\n${seamValidateBlock(state.generate.services ?? [], state.generate.recipes ?? [])}`
+          : `${brief}\n\n${where}`,
         validateOutputSchema,
         deps.stageDeps,
         readDirs,
@@ -449,7 +548,7 @@ export async function runPipeline(
       if (!state.envId) {
         if (!state.profileId) return failed('no profile resolved for provisioning');
         log(`  Provisioning environment from profile ${state.profileId}...`);
-        state.envId = await cli.createEnvironment(envName(context), state.profileId);
+        state.envId = await cli.createEnvironment(envName(context, state.generate.demoSeam === true), state.profileId);
         save();
       }
       await deps.waitForRunning(cli, state.envId, config.envReadyTimeoutMinutes * 60_000);
@@ -489,8 +588,9 @@ export async function runPipeline(
     // D2. Branch: publish the product's apps from the pull request, exactly at its head commit.
     if (source && productSource && !state.branchPublished) {
       enter('branch');
+      const label = sourceLabel(source);
       const fail = (reason: string, app?: string) =>
-        failed(`publishing ${sourceLabel(source)} failed${app ? ` at ${app}` : ''}: ${reason}`);
+        failed(`publishing ${label} failed${app ? ` at ${app}` : ''}: ${reason}`);
       if (!state.envId) return fail('no environment');
       let changedFiles: string[];
       try {
@@ -499,6 +599,14 @@ export async function runPipeline(
         changedFiles = await productSource.changedFiles(product, context.itemId, source);
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
+      }
+      // On the restored tree, so every attempt patches a clean file; the patched app is published too.
+      if (state.generate.demoSeam) {
+        try {
+          changedFiles = [...changedFiles, deps.applyDemoSeam(product, repoPath)];
+        } catch (err) {
+          return failed(`demo seam could not be applied: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
       const published = await deps.publishBranchApps(
         { cli, log: (m) => log(`  ${m}`) },
@@ -582,7 +690,8 @@ export async function runPipeline(
           `- Write: ${join(itemDir, 'recording.yml')} and ${join(itemDir, 'narration.yml')}`,
           `- Look up a page's real names: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>"\``,
           `- Check your recording: \`bun src/cli/index.ts recording-check "${itemDir}" "${paths.ptePath}"\``,
-        ].join('\n\n');
+          ...(state.generate.demoSeam ? [recorderRulesBlock(state.generate.recipes ?? [], recipes)] : []),
+        ].filter(Boolean).join('\n\n');
         const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps, readDirs);
         if (!record(run)) return videoFailed(run.error);
         if (run.output.status === 'failed') return videoFailed(run.output.errorMessage || 'recording stage failed without a message');
