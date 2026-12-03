@@ -52,7 +52,7 @@ A recipe describes one flow that was run to its end. The folder `recipes/` holds
 2. Write one codeunit that subscribes to `OnBeforeSend` and answers every call in the section "Calls", with the bodies the recipe gives.
 3. Seed every row in the section "Seed data" in an install codeunit of the demo extension.
 4. Put the recipe name in `recipes` and the service in `services`.
-5. Put the section "Recorder rules" in the recording script as notes for the recorder, for example what not to click.
+5. Do not copy the section "Recorder rules" anywhere. The recorder rules of each recipe named in `recipes` reach the recording stage through its brief. Your part is to name the recipes you used in your output.
 
 A recipe with `status: proven` was walked to the end of the flow on a real environment. The comment on the work item says `proven` only when every recipe named in `recipes` is proven.
 
@@ -87,4 +87,4 @@ The body has these headings, in this order:
 
 ## Examples
 
-The folder `examples/` holds the two codeunits of the recipe `ponto-assisted-setup`: `DemoPontoAnswers.Codeunit.al` answers the calls, and `DemoPontoWizardData.Codeunit.al` seeds the data. Use them as a model for structure and naming. Give your own codeunits object ids from the range of the demo extension.
+The folder `examples/` holds the two codeunits of the recipe `ponto-assisted-setup`: `DemoPontoAnswers.Codeunit.al` answers the calls, and `DemoPontoWizardData.Codeunit.al` seeds the data. Use them as a model for structure and naming. Give your own codeunits object ids from the range of the demo extension, 50000 to 50099 (the `idRanges` in its `app.json`). The ids in the example files, 50001 and 50002, are examples. They must not collide with the other codeunits the extension already has.
