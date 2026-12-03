@@ -125,6 +125,23 @@ describe('describePage', () => {
     expect(text).toContain('action CTSCBSetDefaultCommunication  "Set Default Communication"');
   });
 
+  test('an unknown name lists the pages whose name or caption contains the words', () => {
+    const consent = {
+      Pages: [
+        { Id: 1820, Name: 'Cust. Consent Confirmation', Properties: [{ Name: 'Caption', Value: 'Please review terms and conditions' }], Controls: [], Actions: [] },
+        { Id: 1822, Name: 'Consent Microsoft Confirm', Properties: [{ Name: 'Caption', Value: 'Please review terms and conditions' }], Controls: [], Actions: [] },
+      ],
+    };
+    const index = buildIndex([baseApp, consent]);
+    const byName = describePage(index, 'consent');
+    expect(byName).toContain('page "consent" not found in the symbols');
+    expect(byName).toContain('  Cust. Consent Confirmation (page 1820)  "Please review terms and conditions"');
+    expect(byName).toContain('  Consent Microsoft Confirm (page 1822)');
+    expect(describePage(index, 'review terms')).toContain('Cust. Consent Confirmation (page 1820)');
+    expect(describePage(index, 'cust consent')).not.toContain('Consent Microsoft Confirm');
+    expect(describePage(index, 'no such words')).toBe('page "no such words" not found in the symbols');
+  });
+
   test('suggests near names for an unknown page', () => {
     expect(describePage(buildIndex([baseApp]), 'Bank Acount Card')).toContain('did you mean "Bank Account Card"?');
   });

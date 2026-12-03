@@ -24,6 +24,8 @@ export type RowPick = { error: string | undefined; cursor: boolean };
 
 /** Pages of rows read before giving up on a value that no row shows. */
 const MAX_PAGES = 40;
+/** Scrolls to the top before the list is taken to be at its top. */
+const MAX_TOP_SCROLLS = 8;
 /** Click this far in from the cell's right edge: a link, when the cell holds one, covers the text at the left. */
 const CLICK_INSET_PX = 8;
 /** After the click, how long the current row may take to show the value, and how often it is read. */
@@ -173,8 +175,14 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
       // starts at the top of the list and goes down from there.
       const grid = read.facts[0]!.grid;
       const limit = pages + MAX_PAGES;
-      if (await scrollGrid(read.tables.nth(grid), 'top')) {
+      // One scroll to the top is not always the top: BC loads the rows above and the view ends up
+      // below them (item 83383: a list of 161 rows opened on its last row, and the first scroll
+      // stopped 13 rows short). Scroll again until the scroller no longer moves and the rows stay.
+      for (let attempt = 0; attempt < MAX_TOP_SCROLLS; attempt++) {
+        const before = signature(read.facts);
+        const moved = await scrollGrid(read.tables.nth(grid), 'top');
         read = await readAfterScroll(page);
+        if (!moved && signature(read.facts) === before) break;
         pages++;
         record(`rows read at the top ${pages}`, read.facts);
       }

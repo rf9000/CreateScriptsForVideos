@@ -196,6 +196,17 @@ Rules:
   Business Central belongs in the recording. Don't stop early.
 - Add a `page-shown` step for every page that opens. For a confirmation dialog, add its
   `page-shown` (with `modal: true`) and the button step.
+- **A Microsoft page the flow opens is in the symbols; find its name, don't stop there.** The
+  product checkout does not hold Microsoft's source, so the recording script often describes such
+  a page only by what it shows. Give the `symbols` tool a word from its name or title instead of a
+  page name (`symbols <pte> consent`, `symbols <pte> review terms`): it lists every page whose name
+  or caption contains the words, and a second call with the name lists its actions. "Its name is
+  not in the symbols" is never a reason to end the recording before you have searched.
+  - The known case, proven on item 83383: switching on a service that calls out of Business
+    Central (an exchange rate service's `Enabled`) opens `Cust. Consent Confirmation` (page 1820,
+    title "Please review terms and conditions"). Record it as a `page-shown` with `modal: true`,
+    then an `invoke` of its action `Accept` ("I accept"). The flow goes on after it: the steps
+    behind the consent belong in the recording too.
 - End with `validate` steps for what the viewer is meant to see change, but only values that are
   certain: data the PTE seeds, or values the recording itself enters. Never guess values an
   external service returns (bank information lookup, exchange rates); a wrong guess fails the video.

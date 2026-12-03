@@ -14,6 +14,8 @@ import type { Recording, StagingHints } from './recording.ts';
 export type PageSymbols = {
   id: number;
   name: string;
+  /** The page's own caption (its title on screen), when it sets one. */
+  caption?: string;
   /** Field control name -> caption (when the page sets one) and its FastTab. */
   fields: Map<string, FieldSymbol>;
   actions: Map<string, { caption?: string }>;
@@ -103,7 +105,7 @@ export function buildIndex(refs: unknown[]): SymbolIndex {
     const found: Json[] = [];
     collect(ref, 'Pages', found);
     for (const p of found) {
-      const page: PageSymbols = { id: p['Id'], name: p['Name'], fields: new Map(), actions: new Map(), repeaters: new Set(), parts: new Map() };
+      const page: PageSymbols = { id: p['Id'], name: p['Name'], caption: captionOf(p), fields: new Map(), actions: new Map(), repeaters: new Set(), parts: new Map() };
       addControls(page, p['Controls']);
       addActions(page, p['Actions']);
       pages.set(String(p['Name']).toLowerCase(), page);
@@ -310,15 +312,35 @@ export function fieldGroupsFor(rec: Recording, index: SymbolIndex): StagingHints
   return { fieldGroups };
 }
 
+/** Pages listed for one search; more than this and the words were too wide to help. */
+const MAX_FOUND_PAGES = 25;
+
+/**
+ * Pages whose name or caption contains every word of the query, without case. For a page whose
+ * name is not known: a Microsoft page the product opens (a consent page, a standard dialog) is in
+ * the symbols, but its source is not in the product checkout.
+ */
+export function findPages(index: SymbolIndex, query: string): PageSymbols[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  return [...index.pages.values()]
+    .filter((p) => words.every((w) => `${p.name} ${p.caption ?? ''}`.toLowerCase().includes(w)))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, MAX_FOUND_PAGES);
+}
+
 /** A page's real names with captions, for the agent writing the recording. */
 export function describePage(index: SymbolIndex, name: string): string {
   const page = index.pages.get(name.toLowerCase());
   if (!page) {
     const s = suggest(name, [...index.pages.values()].map((p) => ({ name: p.name })));
-    return `page "${name}" not found in the symbols${hint(s)}`;
+    const found = findPages(index, name);
+    const rows = found.map((p) => `  ${p.name} (page ${p.id})${p.caption ? `  "${p.caption}"` : ''}`);
+    const list = found.length ? `\npages whose name or caption contains "${name}":\n${rows.join('\n')}` : '';
+    return `page "${name}" not found in the symbols${hint(s)}${list}`;
   }
   const q = (c?: string) => (c ? `  "${c}"` : '');
-  const lines = [`${page.name} (page ${page.id})`];
+  const lines = [`${page.name} (page ${page.id})${q(page.caption)}`];
   for (const [p, id] of page.parts) lines.push(`part ${p}  -> ${pageById(index, id)?.name ?? `page ${id}`} (target it as {part: ${p}}, not as a page)`);
   for (const r of page.repeaters) lines.push(`repeater ${r}`);
   for (const [n, f] of page.fields) {
