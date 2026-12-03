@@ -23,6 +23,15 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - **PR branch demos** — an item that links an active PR to `main` is built from the PR head commit, and an item whose PR to `main` is completed is built from the newest commit on `main`: `src/services/product-source.ts` keeps a bare mirror and a detached checkout per item under `STATE_DIR`, and the `branch` stage publishes the changed apps. `PR_BRANCH_DEMOS=false` turns it off; an unreadable PR fails the item, never falls back to `main`
 - **Demo seam** — a flow that needs an answer from a bank, Ponto or a payment service provider is built from source with 13 added lines and two copied files from `config/demo-seam/`, and the demo PTE answers the HTTP calls with canned data (skill `demo-external-services`, recipes in its `recipes/` folder). The seam exists only in the per-item checkout, never in the product repository. A seam item without a pull request is built from the newest commit on `main`; a seam that cannot be applied fails the item
 
+## Fixing a failed run
+
+A fix for a failed run must let the agent stages and the recorder work out similar cases by themselves next time. Never make a fix that only serves the work item that failed.
+
+- Prefer a general mechanism: a tool that finds the fact (the `symbols` search by word), a check that rejects the whole class of mistake (a lint rule), a recorder behavior that holds for any page or list.
+- A rule in a prompt or skill states the general method first. A concrete case (a page name, an item number) may follow only as an example of the method.
+- Don't put the failing item's names, values or steps into code, prompts or recipes as the solution.
+- Test for every fix: would it have helped a different feature with the same kind of problem? If not, widen it.
+
 ## Commands
 
 - `bun test` — run all tests

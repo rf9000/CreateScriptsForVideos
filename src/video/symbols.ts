@@ -24,8 +24,8 @@ export type PageSymbols = {
   parts: Map<string, number>;
 };
 
-/** A field control: caption, FastTab, data type (Enum/Option/...), and its Editable expression if any. */
-export type FieldSymbol = { caption?: string; group?: string; type?: string; enumName?: string; editable?: string };
+/** A field control: caption, FastTab, the repeater it is a column of, data type (Enum/Option/...), and its Editable expression if any. */
+export type FieldSymbol = { caption?: string; group?: string; repeater?: string; type?: string; enumName?: string; editable?: string };
 
 /** Enum name (lower case) -> its values, for suggesting captions. */
 export type SymbolIndex = { pages: Map<string, PageSymbols>; enums: Map<string, Array<{ name: string; caption?: string }>> };
@@ -66,12 +66,13 @@ function collect(ns: Json, key: string, out: Json[]): void {
   for (const child of (ns['Namespaces'] as Json[] | undefined) ?? []) collect(child, key, out);
 }
 
-function addControls(page: PageSymbols, controls: Json[] | undefined, group?: string): void {
+function addControls(page: PageSymbols, controls: Json[] | undefined, group?: string, repeater?: string): void {
   for (const c of controls ?? []) {
     if (c['Kind'] === KIND_FIELD) {
       const editable = (c['Properties'] as Json[] | undefined)?.find((p) => p['Name'] === 'Editable')?.['Value'];
       page.fields.set(c['Name'], {
         caption: captionOf(c), group,
+        ...(repeater ? { repeater } : {}),
         type: c['TypeDefinition']?.['Name'], enumName: c['TypeDefinition']?.['Subtype']?.['Name'],
         ...(typeof editable === 'string' ? { editable } : {}),
       });
@@ -80,7 +81,7 @@ function addControls(page: PageSymbols, controls: Json[] | undefined, group?: st
     if (c['Kind'] === KIND_PART && typeof c['RelatedPagePartId']?.['Id'] === 'number') page.parts.set(c['Name'], c['RelatedPagePartId']['Id']);
     // The first group below the page root is the FastTab.
     const childGroup = group ?? (c['Kind'] === KIND_GROUP ? (captionOf(c) ?? c['Name']) : undefined);
-    addControls(page, c['Controls'], childGroup);
+    addControls(page, c['Controls'], childGroup, c['Kind'] === KIND_REPEATER ? c['Name'] : repeater);
   }
 }
 
@@ -120,7 +121,9 @@ export function buildIndex(refs: unknown[]): SymbolIndex {
     for (const change of (ext['ControlChanges'] as Json[] | undefined) ?? []) {
       const anchor = String(change['Anchor'] ?? '');
       const group = page.fields.get(anchor)?.group ?? anchor;
-      addControls(page, change['Controls'], group || undefined);
+      // Controls added to a repeater, or next to one of its columns, are columns of it too.
+      const repeater = page.repeaters.has(anchor) ? anchor : page.fields.get(anchor)?.repeater;
+      addControls(page, change['Controls'], group || undefined, repeater);
     }
     for (const change of (ext['ActionChanges'] as Json[] | undefined) ?? []) addActions(page, change['Actions']);
   }
@@ -260,6 +263,14 @@ export function lintRecordingNames(rec: Recording, index: SymbolIndex): string[]
         problems.push(`step ${i}: field "${field}" is not on page "${page.name}"${hint(suggest(field, cands))}`);
       }
       const symbol = field && t['scope'] !== 'filter' ? page.fields.get(field) : undefined;
+      // A column is reached through its repeater. Without it BC's engine looks for a field on the
+      // page itself and fails with "Field '<name>' was not found" (item 83383, the last step).
+      if (symbol?.repeater && !step.target!.some((x) => x['repeater'])) {
+        problems.push(
+          `step ${i}: field "${field}" is a column of repeater "${symbol.repeater}" on page "${page.name}"; ` +
+            `target it as [{page: ...}, {repeater: "${symbol.repeater}"}, {field: "${field}"}]. It reads the current row`,
+        );
+      }
       if (symbol && (step.type === 'input' || step.type === 'validate')) {
         // BC's engine reads a number in an option/enum field as a position in the dropdown, not the
         // ordinal, so a number lands on the wrong value. The caption always works.
@@ -348,7 +359,8 @@ export function describePage(index: SymbolIndex, name: string): string {
     lines.push(
       `field ${n}${q(f.caption)}${f.group ? `  [FastTab: ${f.group}]` : ''}` +
         `${values ? `  [values, give the caption: ${values}]` : f.type === 'Option' ? '  [option: give the caption]' : ''}` +
-        `${f.editable ? `  [editable when: ${f.editable}]` : ''}`,
+        `${f.editable ? `  [editable when: ${f.editable}]` : ''}` +
+        `${f.repeater ? `  [column of repeater ${f.repeater}]` : ''}`,
     );
   }
   for (const [n, a] of page.actions) lines.push(`action ${n}${q(a.caption)}`);

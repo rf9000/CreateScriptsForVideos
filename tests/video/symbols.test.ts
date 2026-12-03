@@ -107,6 +107,42 @@ describe('lintRecordingNames', () => {
   });
 });
 
+describe('a column of a list', () => {
+  const listExt = {
+    PageExtensions: [{
+      TargetObject: '#437dbf0e84ff417a965ded2bb9650972#Bank Account List',
+      ControlChanges: [{ Anchor: 'Control1', ChangeKind: 1, Controls: [field('CTS-CB Provider', 'Provider')] }],
+    }],
+  };
+  const index = buildIndex([baseApp, listExt]);
+
+  test('must be targeted through its repeater (item 83383: "Field \'Code\' was not found")', () => {
+    expect(lintRecordingNames(rec([
+      { type: 'validate', target: [{ page: 'Bank Account List' }, { field: 'No.' }], operation: '=', value: 'ECB' },
+    ]), index)).toEqual([
+      'step 0: field "No." is a column of repeater "Control1" on page "Bank Account List"; ' +
+        'target it as [{page: ...}, {repeater: "Control1"}, {field: "No."}]. It reads the current row',
+    ]);
+    expect(lintRecordingNames(rec([
+      { type: 'validate', target: [{ page: 'Bank Account List' }, { repeater: 'Control1' }, { field: 'No.' }], operation: '=', value: 'ECB' },
+    ]), index)).toEqual([]);
+  });
+
+  test('a column a page extension adds to the repeater counts too, and the tool shows it', () => {
+    expect(lintRecordingNames(rec([
+      { type: 'validate', target: [{ page: 'Bank Account List' }, { field: 'CTS-CB Provider' }], operation: '=', value: 'x' },
+    ]), index)[0]).toContain('is a column of repeater "Control1"');
+    expect(describePage(index, 'Bank Account List')).toContain('field No.  [column of repeater Control1]');
+  });
+
+  test('a filter on a column and a field on a card are left alone', () => {
+    expect(lintRecordingNames(rec([
+      { type: 'input', target: [{ page: 'Bank Account List' }, { scope: 'filter', field: 'No.' }], value: 'x' },
+      { type: 'validate', target: [{ page: 'Bank Account Card' }, { field: 'IBAN' }], operation: '=', value: 'x' },
+    ]), index)).toEqual([]);
+  });
+});
+
 describe('fieldGroupsFor', () => {
   test('derives FastTab hints for every field the recording touches', () => {
     const index = buildIndex([baseApp]);

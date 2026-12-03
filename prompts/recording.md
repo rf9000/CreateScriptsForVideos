@@ -207,6 +207,11 @@ Rules:
     title "Please review terms and conditions"). Record it as a `page-shown` with `modal: true`,
     then an `invoke` of its action `Accept` ("I accept"). The flow goes on after it: the steps
     behind the consent belong in the recording too.
+- A column of a list is reached through its repeater: the symbols tool marks such a field with
+  `[column of repeater <name>]`. Target it as page, `- repeater: <name>`, `- field: <name>`, on a
+  list page as well as in a list part. The step reads or writes the current row, so pick the row
+  first when it is not the first one. Without the repeater BC answers "Field '<name>' was not
+  found" (item 83383, a check of `Code` on the services list).
 - End with `validate` steps for what the viewer is meant to see change, but only values that are
   certain: data the PTE seeds, or values the recording itself enters. Never guess values an
   external service returns (bank information lookup, exchange rates); a wrong guess fails the video.
