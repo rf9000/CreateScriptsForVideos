@@ -30,6 +30,16 @@ describe('chooseRow', () => {
     expect(chooseRow(rows, '  ponto-new ')).toEqual({ ok: true, grid: 0, row: 1, cell: 1, current: false });
   });
 
+  test('a row that shows the value in its own case wins over one that differs in case (item 83383)', () => {
+    const currencies: RowFact[] = [
+      { grid: 0, index: 0, current: false, cells: ['EUR', 'Euro', 'Covered', ''] },
+      { grid: 0, index: 1, current: false, cells: ['EURO', 'Euro (legacy code)', 'Published under another code', 'EUR'] },
+    ];
+    expect(chooseRow(currencies, 'EURO')).toEqual({ ok: true, grid: 0, row: 1, cell: 0, current: false });
+    // Only the other-case row in view: still a match, the scan decides whether to look further first.
+    expect(chooseRow(currencies.slice(0, 1), 'EURO')).toEqual({ ok: true, grid: 0, row: 0, cell: 1, current: false });
+  });
+
   test('a prefix of a cell is not a match', () => {
     expect(chooseRow(rows, 'WWB')).toEqual({ ok: false, error: 'row pick: no row shows "WWB" (4 rows read)' });
   });

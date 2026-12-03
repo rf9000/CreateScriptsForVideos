@@ -35,9 +35,17 @@ const TABLES = 'table.ms-nav-grid-data-table';
 const ROWS = 'tbody tr';
 
 const norm = (s: string) => s.trim().toLowerCase();
-/** The cell shows exactly the value, trimmed and without case. */
-const cellShows = (cell: string, value: string) => norm(cell) === norm(value);
-const shows = (row: RowFact, value: string) => row.cells.some((c) => cellShows(c, value));
+/**
+ * How a cell is compared with the value. `exact` keeps the case, `loose` ignores it. A list is
+ * searched with `exact` first, all the way down, and with `loose` only when no row matched: the
+ * currency `EUR` has the description "Euro", and a pick of the row `EURO` must not stop there
+ * (item 83383).
+ */
+export type Match = 'exact' | 'loose';
+/** The cell shows exactly the value, trimmed; without case when `match` is `loose`. */
+const cellShows = (cell: string, value: string, match: Match = 'loose') =>
+  match === 'exact' ? cell.trim() === value.trim() : norm(cell) === norm(value);
+const shows = (row: RowFact, value: string, match: Match = 'loose') => row.cells.some((c) => cellShows(c, value, match));
 
 /** The value a set-current-row step asks for, as text; undefined for a step the engine plays. */
 export function rowValueOf(step: RecordingStep): string | undefined {
@@ -50,13 +58,16 @@ export function rowValueOf(step: RecordingStep): string | undefined {
 
 /**
  * Pure: which of the rows read shows the value, in any grid. A row matches when one of its cells
- * shows exactly the value, trimmed and without case: a prefix is no match, and a number is compared
- * as text ("10000" does not match "10,000"). `rowsRead` is the count for the message.
+ * shows exactly the value, trimmed: a prefix is no match, and a number is compared as text ("10000"
+ * does not match "10,000"). Rows that show the value in its own case win; the case is ignored only
+ * when no row does. `rowsRead` is the count for the message.
  */
 export function chooseRow(rows: RowFact[], value: string, rowsRead = rows.length): RowChoice {
-  const hits = rows
-    .map((r) => ({ r, cell: r.cells.findIndex((c) => cellShows(c, value)) }))
+  const hitsFor = (match: Match) => rows
+    .map((r) => ({ r, cell: r.cells.findIndex((c) => cellShows(c, value, match)) }))
     .filter((h) => h.cell >= 0);
+  const exact = hitsFor('exact');
+  const hits = exact.length > 0 ? exact : hitsFor('loose');
   if (hits.length === 0) return { ok: false, error: `row pick: no row shows "${value}" (${rowsRead} rows read)` };
   if (hits.length > 1) return { ok: false, error: `row pick: ${hits.length} rows show "${value}"; name a value only one row has` };
   const { r, cell } = hits[0]!;
@@ -149,21 +160,25 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
       notes.push(describeRead(label, rows));
       for (const r of rows) seen.add(key(r));
     };
-    const found = (rows: RowFact[]) => rows.some((r) => shows(r, value));
-
     // The first read never scrolls: a row in view is picked as it stands.
     let read = await readRows(await awaitFrame(page));
     record(`rows read ${pages}`, read.facts);
-    if (!found(read.facts) && read.facts.length > 0) {
+    // The list is scanned for the value in its own case first, and without case only when the
+    // whole list has no such row.
+    for (const match of ['exact', 'loose'] as const) {
+      const found = (rows: RowFact[]) => rows.some((r) => shows(r, value, match));
+      if (found(read.facts) || read.facts.length === 0) break;
+      if (match === 'loose') notes.push('no row shows the value in its own case; scanning again without case');
       // A list can open on any row (the "Set up Bank Account" list opens on its last), so the scan
       // starts at the top of the list and goes down from there.
       const grid = read.facts[0]!.grid;
+      const limit = pages + MAX_PAGES;
       if (await scrollGrid(read.tables.nth(grid), 'top')) {
         read = await readAfterScroll(page);
         pages++;
         record(`rows read at the top ${pages}`, read.facts);
       }
-      while (!found(read.facts) && read.facts.length > 0 && pages < MAX_PAGES) {
+      while (!found(read.facts) && read.facts.length > 0 && pages < limit) {
         const before = signature(read.facts);
         await scrollGrid(read.tables.nth(grid), 'down');
         read = await readAfterScroll(page);
@@ -172,6 +187,7 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
         // Two reads in a row with the same rows: the end of the list.
         if (signature(read.facts) === before) break;
       }
+      if (found(read.facts)) break;
     }
     // The scan stops at the first read with a match, and no earlier read had one, so checking this
     // read for a second match covers every row read so far. Rows further down the list, never
