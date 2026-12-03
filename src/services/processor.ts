@@ -159,7 +159,7 @@ function sourceRef(source: PrSource): string {
 }
 
 /** The lines that follow a comment's first line: which PR the demo was built from, then the notes. */
-function sourceLines(source: PrSource | undefined, notes: string[]): string[] {
+function sourceLines(source: PrSource | undefined, notes: string[], demoSeam?: ScriptResult['demoSeam']): string[] {
   const lines: string[] = [];
   if (source) {
     const commit = escapeHtml(source.headCommit.slice(0, 8));
@@ -171,8 +171,19 @@ function sourceLines(source: PrSource | undefined, notes: string[]): string[] {
         : `<p>Built from PR ${source.prId} (${escapeHtml(source.sourceBranch)}, commit ${commit}).</p>`,
     );
   }
+  if (demoSeam) {
+    const services = demoSeam.services.length > 0 ? `from ${escapeHtml(demoSeam.services.join(', '))}` : 'from an outside service';
+    const recipe = demoSeam.recipes.length > 0 ? `recipe ${escapeHtml(demoSeam.recipes.join(', '))}` : 'no recipe';
+    lines.push(`<p>Built with the demo seam: answers ${services} are canned (${recipe}, ${demoSeam.status}). Not for testing.</p>`);
+  }
   for (const note of notes) lines.push(`<p>${escapeHtml(note)}</p>`);
   return lines;
+}
+
+/** Sends the reader to the canned answers and seed data when the video of a seam item failed. */
+function seamVideoHint(demoSeam: NonNullable<ScriptResult['demoSeam']>): string {
+  const recipe = demoSeam.recipes.length > 0 ? ` (recipe ${escapeHtml(demoSeam.recipes.join(', '))})` : '';
+  return `<p>Check the canned answers and seed data${recipe}.</p>`;
 }
 
 function buildEnvComment(
@@ -359,7 +370,7 @@ async function runItem(
   log(`Processing item #${item.id}: ${title}`);
   let result: ScriptResult | undefined;
   // Once the pipeline returned, its result says what was built (a resume of an older state file runs on main).
-  const extra = () => sourceLines(result ? result.source : track.source, track.notes);
+  const extra = () => sourceLines(result ? result.source : track.source, track.notes, result?.demoSeam);
 
   try {
     // An item no product can serve is a finished attempt: say why and drop the tag,
@@ -466,6 +477,7 @@ async function runItem(
       }
     } else if (result.video && !result.video.ok) {
       videoNote = `<p><strong>No video was attached:</strong> ${escapeHtml(result.video.error ?? 'unknown error')}</p>`;
+      if (result.demoSeam) videoNote += seamVideoHint(result.demoSeam);
     }
     if (result.video?.notes?.length) {
       videoNote += `<p>Notes on the video:</p><ul>${result.video.notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`;

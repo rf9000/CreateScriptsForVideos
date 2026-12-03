@@ -898,6 +898,83 @@ describe('processItem — pull request source', () => {
     ].join('\n'));
   });
 
+  describe('demo seam lines', () => {
+    const seamDeps = (demoSeam: NonNullable<ScriptResult['demoSeam']>, extra: Partial<ScriptResult> = {}) =>
+      prDeps({ runPipeline: mock(async (): Promise<ScriptResult> => ({ ...successResult, source: pr, demoSeam, ...extra })) });
+    const commentOf = async (deps: ProcessorDeps) => {
+      await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+      return String(calls(deps.addComment)[0]![2]);
+    };
+    const proven = { services: ['Ponto'], recipes: ['ponto-assisted-setup'], status: 'proven' as const };
+
+    test('the comment of a seam item says the answers are canned', async () => {
+      const lines = (await commentOf(seamDeps(proven))).split('\n');
+      expect(lines[1]).toContain('Built from PR 63104');
+      expect(lines[2]).toBe(
+        '<p>Built with the demo seam: answers from Ponto are canned (recipe ponto-assisted-setup, proven). Not for testing.</p>',
+      );
+      expect(lines[3]).toContain(note);
+    });
+
+    test('two services and two recipes are joined with commas', async () => {
+      const comment = await commentOf(seamDeps({ services: ['Ponto', 'Danske Bank'], recipes: ['a', 'b'], status: 'derived' }));
+      expect(comment).toContain('answers from Ponto, Danske Bank are canned (recipe a, b, derived)');
+    });
+
+    test('a seam item without a recipe', async () => {
+      const comment = await commentOf(seamDeps({ services: ['Ponto'], recipes: [], status: 'derived' }));
+      expect(comment).toContain('answers from Ponto are canned (no recipe, derived). Not for testing.');
+    });
+
+    test('a seam item without services', async () => {
+      const comment = await commentOf(seamDeps({ services: [], recipes: ['r'], status: 'derived' }));
+      expect(comment).toContain('answers from an outside service are canned (recipe r, derived).');
+    });
+
+    test('service and recipe names are escaped', async () => {
+      const comment = await commentOf(seamDeps({ services: ['<b>'], recipes: ['a&b'], status: 'derived' }));
+      expect(comment).toContain('answers from &lt;b&gt; are canned (recipe a&amp;b, derived)');
+    });
+
+    test('a seam item whose video failed gets the hint', async () => {
+      const comment = await commentOf(seamDeps(proven, { video: { ok: false, error: 'dialog' } }));
+      expect(comment).toContain('<p>Check the canned answers and seed data (recipe ponto-assisted-setup).</p>');
+      expect(comment.indexOf('No video was attached')).toBeLessThan(comment.indexOf('Check the canned answers'));
+    });
+
+    test('the hint comes before the notes on the video', async () => {
+      const comment = await commentOf(seamDeps(proven, { video: { ok: false, error: 'dialog', notes: ['n1'] } }));
+      expect(comment.indexOf('Check the canned answers')).toBeLessThan(comment.indexOf('Notes on the video'));
+    });
+
+    test('the hint without recipes', async () => {
+      const comment = await commentOf(seamDeps({ services: ['Ponto'], recipes: [], status: 'derived' }, { video: { ok: false, error: 'x' } }));
+      expect(comment).toContain('<p>Check the canned answers and seed data.</p>');
+    });
+
+    test('a seam item whose video is fine gets no hint', async () => {
+      const comment = await commentOf(seamDeps(proven, { video: { ok: true, path: '/out/42/demo.mp4' } }));
+      expect(comment).not.toContain('Check the canned answers');
+    });
+
+    test('a failed seam item also says it was a seam build', async () => {
+      const deps = prDeps({
+        runPipeline: mock(async (): Promise<ScriptResult> => ({ status: 'failed', errorMessage: 'deploy broke', source: pr, demoSeam: proven })),
+      });
+      const lines = (await commentOf(deps)).split('\n');
+      expect(lines[0]).toBe('<p>Script generation failed for this work item:</p>');
+      expect(lines[2]).toContain('Built with the demo seam: answers from Ponto are canned');
+    });
+
+    test('an item without seam has neither line', async () => {
+      const comment = await commentOf(prDeps({
+        runPipeline: mock(async (): Promise<ScriptResult> => ({ ...successResult, source: pr, video: { ok: false, error: 'x' } })),
+      }));
+      expect(comment).not.toContain('demo seam');
+      expect(comment).not.toContain('canned');
+    });
+  });
+
   test('the ledger line carries sourceRef for a PR run and none for main', async () => {
     const withPr = prDeps();
     await processItem(mockConfig(), mockWorkItem({ relations }), withPr);
