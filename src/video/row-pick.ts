@@ -19,7 +19,10 @@ export type RowChoice = { ok: true; row: number; cell: number } | { ok: false; e
 const MAX_PAGES = 40;
 /** Click this far in from the cell's right edge: a link, when the cell holds one, covers the text at the left. */
 const CLICK_INSET_PX = 8;
-const ROWS = 'table.ms-nav-grid-data-table tbody tr';
+/** After the click, how long the current row may take to show the value, and how often it is read. */
+const CONFIRM_LIMIT_MS = 3000;
+const CONFIRM_INTERVAL_MS = 250;
+const ROWS ='table.ms-nav-grid-data-table tbody tr';
 
 const norm = (s: string) => s.trim().toLowerCase();
 /** The cell shows exactly the value, trimmed and without case. */
@@ -117,16 +120,24 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
 
     const cell = read.rows.nth(choice.row).locator('td').nth(choice.cell);
     await cell.scrollIntoViewIfNeeded().catch(() => {});
-    const box = await cell.boundingBox();
+    const box = await cell.boundingBox().catch(() => null);
     if (!box) return `row pick: the cell that shows "${value}" has no position on screen`;
     // The cell that matched, at its right end: a link in the cell (a No. drill-down) sits at the left.
     const x = box.x + box.width - CLICK_INSET_PX;
     const y = box.y + box.height / 2;
     await animateClick(page, x, y);
     await page.mouse.click(x, y);
-    const after = await readRows(await awaitFrame(page));
-    notes.push(describeRead('rows after the click', after.facts));
-    return confirmRow(after.facts, value);
+    // BC can still report idle before it has handled the click, so one read is not the verdict:
+    // read again every CONFIRM_INTERVAL_MS until the current row shows the value, and fail with the
+    // last problem only when CONFIRM_LIMIT_MS has passed (the loop always reads at least once).
+    const confirmStart = Date.now();
+    for (let attempt = 1; ; attempt++) {
+      const after = await readRows(await awaitFrame(page));
+      notes.push(describeRead(`rows after the click ${attempt}`, after.facts));
+      const problem = confirmRow(after.facts, value);
+      if (!problem || Date.now() - confirmStart >= CONFIRM_LIMIT_MS) return problem;
+      await page.waitForTimeout(CONFIRM_INTERVAL_MS);
+    }
   } catch (err) {
     // A locator that times out or BC that never gets idle fails the step with a short reason.
     const reason = (err instanceof Error ? err.message : String(err)).split('\n')[0];
