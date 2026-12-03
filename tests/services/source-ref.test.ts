@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { AzureDevOpsError } from '../../src/sdk/azure-devops-client.ts';
-import { SourceError, selectSource } from '../../src/services/source-ref.ts';
+import { SourceError, mainSource, selectSource, sourceLabel } from '../../src/services/source-ref.ts';
 import type { PullRequest, WorkItemRelation } from '../../src/types/index.ts';
 import { testConfig } from '../helpers/config.ts';
 import { testProducts } from '../helpers/products.ts';
@@ -169,5 +169,29 @@ describe('selectSource', () => {
     const err = await selectSource(testConfig(), banking, [link(63104)], read).catch((e) => e);
     expect(err).toBeInstanceOf(SourceError);
     expect(err.message).toBe('could not read PR 63104: boom');
+  });
+});
+
+describe('mainSource', () => {
+  const config = testConfig();
+  test('is the newest commit on main, with no pull request', async () => {
+    const s = await mainSource(config, banking, async () => 'abc123');
+    expect(s).toEqual({ sourceBranch: 'main', targetBranch: 'main', headCommit: 'abc123' });
+  });
+  test('fails when pull request demos are off', async () => {
+    await expect(mainSource({ ...config, prBranchDemos: false }, banking, async () => 'x'))
+      .rejects.toThrow('the demo seam needs a build from source, and PR_BRANCH_DEMOS is false');
+  });
+  test('fails for a product without a repository', async () => {
+    await expect(mainSource(config, { ...banking, adoRepository: undefined }, async () => 'x'))
+      .rejects.toThrow('the demo seam needs a build from source, and product "banking" has no adoRepository');
+  });
+  test('fails when the head cannot be read', async () => {
+    await expect(mainSource(config, banking, async () => { throw new Error('boom'); }))
+      .rejects.toThrow('could not read the newest commit on main: boom');
+  });
+  test('sourceLabel', () => {
+    expect(sourceLabel({ prId: 7, sourceBranch: 'b', targetBranch: 'main', headCommit: 'c' })).toBe('PR 7');
+    expect(sourceLabel({ sourceBranch: 'main', targetBranch: 'main', headCommit: 'c' })).toBe('main');
   });
 });

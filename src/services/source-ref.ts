@@ -3,7 +3,8 @@ import type { ProductProfile } from '../products/profile.ts';
 import type { AppConfig, PullRequest, WorkItemRelation } from '../types/index.ts';
 
 export interface PrSource {
-  prId: number;
+  /** Absent for a build from the newest commit on main with no pull request. */
+  prId?: number;
   sourceBranch: string;
   targetBranch: string;
   headCommit: string;
@@ -12,6 +13,11 @@ export interface PrSource {
    * branch (`headCommit`), and this is the commit the pull request left there.
    */
   mergeCommit?: string;
+}
+
+/** 'PR 123' or 'main'. For log lines and failure texts. */
+export function sourceLabel(source: PrSource): string {
+  return source.prId === undefined ? 'main' : `PR ${source.prId}`;
 }
 
 export interface SourceSelection {
@@ -114,4 +120,27 @@ export async function selectSource(
     },
     notes,
   };
+}
+
+/** The newest commit on main as a source with no pull request. Throws SourceError. */
+export async function mainSource(
+  config: AppConfig,
+  product: ProductProfile,
+  readHead: (config: AppConfig, repository: string, branch: string) => Promise<string> = getBranchHead,
+): Promise<PrSource> {
+  if (!config.prBranchDemos) {
+    throw new SourceError('the demo seam needs a build from source, and PR_BRANCH_DEMOS is false');
+  }
+  if (!product.adoRepository) {
+    throw new SourceError(`the demo seam needs a build from source, and product "${product.key}" has no adoRepository`);
+  }
+  const branch = stripHeads(MAIN);
+  let headCommit: string;
+  try {
+    headCommit = await readHead(config, product.adoRepository, branch);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new SourceError(`could not read the newest commit on ${branch}: ${message}`);
+  }
+  return { sourceBranch: branch, targetBranch: branch, headCommit };
 }

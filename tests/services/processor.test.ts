@@ -843,6 +843,16 @@ describe('processItem — pull request source', () => {
     expect(String(calls(deps.addComment)[0]![2]).split('\n')[1]).toContain('Built from main, commit 1a2b3c4d (PR 63104 is completed).');
   });
 
+  test('the comment of a source without a pull request names main and the commit', async () => {
+    const plain: PrSource = { sourceBranch: 'main', targetBranch: 'main', headCommit: '1a2b3c4d99' };
+    const deps = prDeps({
+      selectSource: mock(async () => ({ source: plain, notes: [] })),
+      runPipeline: mock(async (): Promise<ScriptResult> => ({ status: 'failed', errorMessage: 'deploy broke', source: plain })),
+    });
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect(String(calls(deps.addComment)[0]![2]).split('\n')[1]).toBe('<p>Built from main, commit 1a2b3c4d.</p>');
+  });
+
   test('the failure comment names the PR and carries the notes right after the first line', async () => {
     const deps = prDeps({
       runPipeline: mock(async (): Promise<ScriptResult> => ({ status: 'failed', errorMessage: 'deploy broke', source: pr })),

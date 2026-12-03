@@ -4,6 +4,7 @@ import type { ProductProfile } from '../products/profile.ts';
 import type { AppConfig } from '../types/index.ts';
 import { runProcess } from './process-runner.ts';
 import type { Env, ProcessResult, RunProcess } from './process-runner.ts';
+import { sourceLabel } from './source-ref.ts';
 import type { PrSource } from './source-ref.ts';
 
 export interface ProductSource {
@@ -210,7 +211,7 @@ export function createProductSource(
       await git(['fetch', '--no-tags', 'origin', source.headCommit, ...targetRefspecs(itemId, source)], mirror);
     } catch {
       throw new Error(
-        `PR ${source.prId} branch ${source.sourceBranch} is gone and commit ${source.headCommit.slice(0, 8)} cannot be fetched; run the item again without --resume`,
+        `${sourceLabel(source)} branch ${source.sourceBranch} is gone and commit ${source.headCommit.slice(0, 8)} cannot be fetched; run the item again without --resume`,
       );
     }
     await git(['update-ref', headRef(itemId), source.headCommit], mirror);
@@ -299,7 +300,7 @@ export function createProductSource(
         if (ancestor.timedOut) throw new Error('git merge-base timed out after 10 minutes');
         if (ancestor.exitCode !== 0) {
           throw new Error(
-            `PR ${source.prId} head ${source.headCommit.slice(0, 8)} is no longer on ${source.sourceBranch}; re-add the tag to use the new commit`,
+            `${sourceLabel(source)} head ${source.headCommit.slice(0, 8)} is no longer on ${source.sourceBranch}; re-add the tag to use the new commit`,
           );
         }
         const worktree = workPath(config, itemId);

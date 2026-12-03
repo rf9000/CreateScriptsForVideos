@@ -115,6 +115,11 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
 }
 
 describe('buildBrief', () => {
+  test('a source without a pull request is named as the main branch', () => {
+    expect(buildBrief(context, { sourceBranch: 'main', targetBranch: 'main', headCommit: 'abcdef1234' }))
+      .toContain('Source: branch main, commit abcdef12.');
+  });
+
   test('a completed PR is named with main as the source', () => {
     const merged: PrSource = { prId: 63104, sourceBranch: 'main', targetBranch: 'main', headCommit: '0123456789', mergeCommit: 'merge99' };
     expect(buildBrief(context, merged)).toContain(

@@ -20,6 +20,7 @@ import { alignActivationApp, enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
 import { createProductSource } from './product-source.ts';
 import type { ProductSource } from './product-source.ts';
+import { sourceLabel } from './source-ref.ts';
 import type { PrSource } from './source-ref.ts';
 import { publishBranchApps } from './branch-publish.ts';
 
@@ -192,7 +193,9 @@ export function buildBrief(context: WorkItemContext, source?: PrSource): string 
   if (source) {
     lines.push(
       '',
-      (source.mergeCommit
+      (source.prId === undefined
+        ? `Source: branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}. `
+        : source.mergeCommit
         ? `Source: branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}, which holds completed pull request ${source.prId}. `
         : `Source: pull request ${source.prId}, branch ${source.sourceBranch}, commit ${source.headCommit.slice(0, 8)}. `) +
         'The feature is expected in this code; report it as a gap when it is not.',
@@ -352,7 +355,7 @@ export async function runPipeline(
     } catch (err) {
       // A checkout can fail after the fetch or the owner marker; release never throws.
       await productSource.release(product, context.itemId);
-      return failed(`checkout of PR ${source.prId} failed: ${err instanceof Error ? err.message : String(err)}`);
+      return failed(`checkout of ${sourceLabel(source)} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   try {
@@ -487,7 +490,7 @@ export async function runPipeline(
     if (source && productSource && !state.branchPublished) {
       enter('branch');
       const fail = (reason: string, app?: string) =>
-        failed(`publishing PR ${source.prId} failed${app ? ` at ${app}` : ''}: ${reason}`);
+        failed(`publishing ${sourceLabel(source)} failed${app ? ` at ${app}` : ''}: ${reason}`);
       if (!state.envId) return fail('no environment');
       let changedFiles: string[];
       try {

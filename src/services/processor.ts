@@ -155,7 +155,7 @@ const MAX_ATTACHMENT_BYTES = 130 * 1024 * 1024;
 
 /** Short form of a source for the ledger and the jobs board: `pr:<id>@<8 chars>`. */
 function sourceRef(source: PrSource): string {
-  return `pr:${source.prId}@${source.headCommit.slice(0, 8)}`;
+  return `${source.prId === undefined ? 'main' : `pr:${source.prId}`}@${source.headCommit.slice(0, 8)}`;
 }
 
 /** The lines that follow a comment's first line: which PR the demo was built from, then the notes. */
@@ -164,7 +164,9 @@ function sourceLines(source: PrSource | undefined, notes: string[]): string[] {
   if (source) {
     const commit = escapeHtml(source.headCommit.slice(0, 8));
     lines.push(
-      source.mergeCommit
+      source.prId === undefined
+        ? `<p>Built from ${escapeHtml(source.sourceBranch)}, commit ${commit}.</p>`
+        : source.mergeCommit
         ? `<p>Built from ${escapeHtml(source.sourceBranch)}, commit ${commit} (PR ${source.prId} is completed).</p>`
         : `<p>Built from PR ${source.prId} (${escapeHtml(source.sourceBranch)}, commit ${commit}).</p>`,
     );
