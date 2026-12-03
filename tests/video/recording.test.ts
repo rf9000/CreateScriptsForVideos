@@ -69,6 +69,46 @@ describe('lintRecording', () => {
     };
     expect(lintRecording(bad)).toContain('step 4: input step has no value');
   });
+
+  describe('set-current-row', () => {
+    // The same recording each time; only the row step (step 1) differs.
+    const withRow = (targetRecord: unknown): Recording => ({
+      ...good,
+      steps: [
+        good.steps[0]!,
+        { type: 'set-current-row', target: [{ page: 'Bank Account List' }, { repeater: 'Control1' }], targetRecord },
+        { type: 'validate', target: [{ page: 'Bank Account List' }, { field: 'No.' }], operation: '=', value: 'PONTO-NEW' },
+      ],
+    });
+
+    test('a row pick by value is accepted', () => {
+      expect(lintRecording(withRow({ where: { value: 'PONTO-NEW' } }))).toEqual([]);
+    });
+
+    test('a row pick by a numeric value is accepted', () => {
+      expect(lintRecording(withRow({ where: { value: 10000 } }))).toEqual([]);
+    });
+
+    test('a row pick by count is accepted', () => {
+      expect(lintRecording(withRow({ relative: -6 }))).toEqual([]);
+    });
+
+    test('a row pick with neither form is reported', () => {
+      expect(lintRecording(withRow({}))).toContain('step 1: set-current-row needs targetRecord.relative or targetRecord.where.value');
+      expect(lintRecording(withRow(undefined))).toContain('step 1: set-current-row needs targetRecord.relative or targetRecord.where.value');
+    });
+
+    test('a row pick with both forms is reported', () => {
+      expect(lintRecording(withRow({ relative: 1, where: { value: 'PONTO-NEW' } }))).toContain(
+        'step 1: set-current-row has both relative and where; use one',
+      );
+    });
+
+    test('an empty value is reported', () => {
+      expect(lintRecording(withRow({ where: { value: '' } }))).toContain('step 1: set-current-row needs targetRecord.relative or targetRecord.where.value');
+      expect(lintRecording(withRow({ where: { value: '   ' } }))).toContain('step 1: set-current-row needs targetRecord.relative or targetRecord.where.value');
+    });
+  });
 });
 
 describe('narrateFromFilter', () => {

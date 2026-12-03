@@ -5,6 +5,7 @@ import { join } from 'path';
 import { animateClick, injectCursor } from './cursor.ts';
 import { dismissTeachingTips, expandPages, findTarget, stage, typeVisibly, visibility } from './staging.ts';
 import { awaitFrame, errorText, openSession, play } from './bc-session.ts';
+import { pickRowByValue, rowValueOf } from './row-pick.ts';
 import type { Recording, StagingHints } from './recording.ts';
 
 /**
@@ -278,7 +279,11 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           committedByTyping = shown !== undefined && sameValue(shown, step.value);
           entry.staging.push(committedByTyping ? 'typed and committed' : `typed, but the field shows "${shown ?? '?'}"; engine plays the step`);
         }
-        if (!committedByTyping) {
+        // A row named by a value it shows is picked by the recorder (look, click), not by the engine.
+        const rowValue = rowValueOf(step);
+        if (rowValue !== undefined) entry.error = await pickRowByValue(page, rowValue, entry.staging);
+        const enginePlaysStep = !committedByTyping && rowValue === undefined;
+        if (enginePlaysStep) {
           try {
             const result = await play(page, sliceFor(opts.recording, index));
             entry.error = errorText(result.error) ?? errorText(result.fileErrors);

@@ -31,6 +31,31 @@ const KNOWN_TYPES = new Set([
   'navigate', 'page-shown', 'page-closed', 'close-page', 'set-current-row', 'filter', 'input', 'focus', 'invoke', 'validate', 'wait', 'scope', 'include',
 ]);
 
+type TargetRecord = { relative?: unknown; where?: { value?: unknown } };
+const targetRecordOf = (step: RecordingStep): TargetRecord | undefined =>
+  typeof step['targetRecord'] === 'object' && step['targetRecord'] !== null ? (step['targetRecord'] as TargetRecord) : undefined;
+
+/**
+ * `targetRecord.where.value` as text: a non-empty string (trimmed) or a number, else undefined.
+ * A number is turned into text as written (10000 -> "10000") and later compared as text.
+ */
+export function whereValueOf(step: RecordingStep): string | undefined {
+  const value = targetRecordOf(step)?.where?.value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  return undefined;
+}
+
+/** A set-current-row step names its row by count (`relative`) or by a value it shows (`where`). */
+function rowStepProblem(step: RecordingStep): string | undefined {
+  const record = targetRecordOf(step);
+  if (record?.relative !== undefined && record.where !== undefined) return 'set-current-row has both relative and where; use one';
+  if (typeof record?.relative !== 'number' && whereValueOf(step) === undefined) {
+    return 'set-current-row needs targetRecord.relative or targetRecord.where.value';
+  }
+  return undefined;
+}
+
 /** Problems that would make BC's engine skip or misreport steps. Empty = fine. */
 export function lintRecording(rec: Recording): string[] {
   const problems: string[] = [];
@@ -51,6 +76,8 @@ export function lintRecording(rec: Recording): string[] {
     if ((step.type === 'input' || step.type === 'validate') && step.value === undefined) {
       problems.push(`step ${i}: ${step.type} step has no value`);
     }
+    const rowProblem = step.type === 'set-current-row' ? rowStepProblem(step) : undefined;
+    if (rowProblem) problems.push(`step ${i}: ${rowProblem}`);
   });
   // A flow that ends on a link out of BC (a bank's login opened by a drill-down) has no outcome
   // left to validate inside BC.
