@@ -18,6 +18,12 @@ description: <one line>
 start:
   profile: BUSINESS MANAGER
   pageId: 371                           # the demo's first page; the recorder opens it directly
+prepare:                                # optional: played once off camera, before the video starts
+  - type: invoke                        # see "Slow one-time work" in the rules
+    target:
+      - page: CTS-CB MultiBankAccAssistSetup
+      - action: ActionNext
+    description: Invoke <caption>Next</caption>
 steps:
   - type: invoke                        # on the start page: no runtimeRef
     target:
@@ -198,6 +204,20 @@ Rules:
   in a flow whose outside answers are canned.
 - In a demo seam flow, never add a step that follows a link out of Business Central: the site it
   opens is not reachable, and the canned answers carry no working link.
+- **Slow one-time work goes in `prepare`.** Some steps do work the first time only, and the picture
+  freezes while they do it. The known case: the first Next of an assisted setup imports setup data.
+  In the Bank Account Setup (`CTS-CB MultiBankAccAssistSetup`) it looks up the bank and imports the
+  setup files for every bank account of the company; on item 88846 that took 39 seconds on camera,
+  and a quarter of a second once the data was there. Give such a step to `prepare` as well: the recorder
+  plays the `prepare` steps off camera on the start page, then opens the start page again for the
+  video, where `steps` plays the same step fast. Whenever the recording presses Next in an assisted
+  setup, put the steps up to and including its first Next in `prepare`. When the source shows
+  another step that imports or downloads on first use, do the same for it.
+  - `prepare` starts on `start.pageId`, like `steps`. It has its own `runtimeId`s: add a
+    `page-shown` in `prepare` for each page it opens, and never refer to a `prepare` id from `steps`.
+  - Only steps that are safe to play twice: opening a page, Next on a page that asks for nothing.
+    No `input`, no row pick, no Finish, nothing that creates or changes a record the video shows.
+  - `prepare` steps get no narration, and narration indexes count `steps` only.
 - Write no step for "switch to edit mode" (the pencil on a card): the first `input` makes the card
   editable. There is no action to invoke for it, and a step that names one fails the video.
 

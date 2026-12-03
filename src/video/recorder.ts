@@ -5,7 +5,9 @@ import { join } from 'path';
 import { animateClick, injectCursor } from './cursor.ts';
 import { dismissTeachingTips, expandPages, findTarget, stage, typeVisibly, visibility } from './staging.ts';
 import { awaitFrame, errorText, openSession, play } from './bc-session.ts';
+import type { PlayResult } from './bc-session.ts';
 import { pickRowByValue, rowValueOf } from './row-pick.ts';
+import { prepareRecording } from './recording.ts';
 import type { Recording, StagingHints } from './recording.ts';
 
 /**
@@ -174,6 +176,37 @@ async function dumpFrames(page: Page, path: string): Promise<void> {
   writeFileSync(path, parts.join('\n\n'));
 }
 
+export type PrepareLog = { steps: number; played: number; ms: number; error?: string };
+
+/**
+ * Plays the prepare steps off camera, one at a time like the steps on camera. They only move slow
+ * one-time work out of the picture, so a step that fails stops the rest and is noted, never thrown:
+ * the video is still recorded, only slower.
+ */
+export async function playPrepare(
+  page: Page,
+  prepare: Recording,
+  log: PrepareLog,
+  playStep: (page: Page, rec: Recording) => Promise<PlayResult> = play,
+): Promise<void> {
+  const t0 = Date.now();
+  for (let index = 0; index < prepare.steps.length; index++) {
+    try {
+      const result = await playStep(page, sliceFor(prepare, index));
+      log.error = errorText(result.error) ?? errorText(result.fileErrors);
+    } catch (err) {
+      log.error = `recorder: ${String(err)}`;
+    }
+    if (log.error) {
+      log.error = `prepare step ${index}: ${log.error}`;
+      break;
+    }
+    log.played = index + 1;
+  }
+  log.ms = Date.now() - t0;
+  console.log(`  Prepare: ${log.played}/${log.steps} step(s) off camera in ${log.ms} ms${log.error ? ` — ${log.error}` : ''}`);
+}
+
 export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
   mkdirSync(join(opts.outDir, 'shots'), { recursive: true });
   const browser = await chromium.launch({ headless: !opts.headed });
@@ -184,10 +217,13 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
   let failedStep: number | undefined;
   let error: string | undefined;
   let videoPath: string | undefined;
+  const prepare = prepareRecording(opts.recording);
+  const prepareLog: PrepareLog | undefined = prepare ? { steps: prepare.steps.length, played: 0, ms: 0 } : undefined;
   try {
     const profile = typeof opts.recording.start?.['profile'] === 'string' ? (opts.recording.start['profile'] as string) : undefined;
     const { context, page, videoStartedAt } = await openSession(browser, {
       url: opts.url, profile, pageId: startPageId(opts.recording), user: opts.user, password: opts.password, videoDir: opts.outDir,
+      prepare: prepare && prepareLog ? (authPage) => playPrepare(authPage, prepare, prepareLog) : undefined,
     });
     const videoStart = videoStartedAt;
     await injectCursor(page);
@@ -347,7 +383,7 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
   }
   // Per-step timings and staging notes, for diagnosing pauses and flicker without the video.
   try {
-    writeFileSync(join(opts.outDir, 'steps.json'), JSON.stringify({ trimStartMs: timing.trimStartMs, failedStep, error, iconButtons, steps }, null, 2));
+    writeFileSync(join(opts.outDir, 'steps.json'), JSON.stringify({ trimStartMs: timing.trimStartMs, failedStep, error, prepare: prepareLog, iconButtons, steps }, null, 2));
   } catch {
     // diagnostics only
   }

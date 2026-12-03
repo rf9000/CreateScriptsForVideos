@@ -1,5 +1,7 @@
 import { describe, test, expect } from 'bun:test';
-import { pauseAfterStep, sameValue, sliceFor, stageSafely, waitAtEnd, waitBeforeStep } from '../../src/video/recorder.ts';
+import type { Page } from 'playwright';
+import { pauseAfterStep, playPrepare, sameValue, sliceFor, stageSafely, waitAtEnd, waitBeforeStep } from '../../src/video/recorder.ts';
+import type { PrepareLog } from '../../src/video/recorder.ts';
 import { errorText, startUrl, wizardMove } from '../../src/video/bc-session.ts';
 import type { Recording } from '../../src/video/recording.ts';
 
@@ -15,6 +17,40 @@ describe('sliceFor', () => {
     expect(sliceFor(rec, 0).start).toEqual({ profile: 'BUSINESS MANAGER' });
     expect(sliceFor(rec, 1).start).toBeUndefined();
     expect(sliceFor(rec, 1).steps).toEqual([{ type: 'page-shown', runtimeId: 'a' }]);
+  });
+});
+
+describe('playPrepare', () => {
+  const page = {} as Page;
+  const prepare: Recording = { description: 'd — prepare', start: { profile: 'BUSINESS MANAGER' }, steps: [{ type: 'invoke' }, { type: 'page-shown' }, { type: 'invoke' }] };
+
+  test('plays each step as its own slice; only the first carries start', async () => {
+    const played: Recording[] = [];
+    const log: PrepareLog = { steps: 3, played: 0, ms: 0 };
+    await playPrepare(page, prepare, log, async (_page, slice) => {
+      played.push(slice);
+      return {};
+    });
+    expect(played.map((s) => s.steps[0]!.type)).toEqual(['invoke', 'page-shown', 'invoke']);
+    expect(played.map((s) => s.start !== undefined)).toEqual([true, false, false]);
+    expect(log.played).toBe(3);
+    expect(log.error).toBeUndefined();
+  });
+
+  test('a failing step stops the rest and is noted, never thrown: the video is still recorded', async () => {
+    const log: PrepareLog = { steps: 3, played: 0, ms: 0 };
+    let calls = 0;
+    await playPrepare(page, prepare, log, async () => (++calls === 2 ? { error: { message: 'no such page' } } : {}));
+    expect(calls).toBe(2);
+    expect(log.played).toBe(1);
+    expect(log.error).toBe('prepare step 1: no such page');
+
+    const thrown: PrepareLog = { steps: 3, played: 0, ms: 0 };
+    await playPrepare(page, prepare, thrown, async () => {
+      throw new Error('BC never idle');
+    });
+    expect(thrown.played).toBe(0);
+    expect(thrown.error).toContain('prepare step 0: recorder: Error: BC never idle');
   });
 });
 

@@ -198,7 +198,11 @@ export function startUrl(base: string, profile?: string, pageId?: number | strin
 /** Log in off camera, then open a video-recorded context on the authenticated page. */
 export async function openSession(
   browser: Browser,
-  opts: { url: string; profile?: string; pageId?: number | string; user: string; password: string; videoDir: string },
+  opts: {
+    url: string; profile?: string; pageId?: number | string; user: string; password: string; videoDir: string;
+    /** Runs on the start page off camera, before the video context opens (the recording's prepare steps). */
+    prepare?: (page: Page) => Promise<void>;
+  },
 ): Promise<{ context: BrowserContext; page: Page; videoStartedAt: number }> {
   const start = startUrl(opts.url, opts.profile, opts.pageId);
 
@@ -223,6 +227,11 @@ export async function openSession(
     await awaitFrame(authPage);
     await dismissStartupDialogs(authPage, DIALOG_SETTLE_MS);
     await completeActivationWizards(authPage);
+  }
+  if (opts.prepare) {
+    await opts.prepare(authPage);
+    // A question the prepare steps raised (an extension's first outside call) is answered here too.
+    await dismissStartupDialogs(authPage).catch(() => []);
   }
   const cookies = await auth.cookies();
   await auth.close();

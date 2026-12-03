@@ -17,8 +17,25 @@ export type Recording = {
   name?: string;
   description: string;
   start?: Record<string, unknown>;
+  /**
+   * Steps played once off camera, from the start page, before the video begins. For one-time slow
+   * work that would freeze the picture (item 88846: the first Next of the Bank Account Setup
+   * imported setup data for 39 s). They have their own runtimeIds; `steps` can't refer to them.
+   */
+  prepare?: RecordingStep[];
   steps: RecordingStep[];
 };
+
+/** The prepare steps as a recording of their own, or undefined when there are none. */
+export function prepareRecording(rec: Recording): Recording | undefined {
+  if (!Array.isArray(rec.prepare) || rec.prepare.length === 0) return undefined;
+  return {
+    name: rec.name,
+    description: `${rec.description} — prepare`,
+    ...(rec.start ? { start: rec.start } : {}),
+    steps: rec.prepare,
+  };
+}
 
 /** Which FastTab holds each field, by control name (from the AL page source). */
 export type StagingHints = { fieldGroups?: Record<string, string> };
@@ -56,29 +73,40 @@ function rowStepProblem(step: RecordingStep): string | undefined {
   return undefined;
 }
 
-/** Problems that would make BC's engine skip or misreport steps. Empty = fine. */
-export function lintRecording(rec: Recording): string[] {
+/** Per-step problems of one step list; `label` names the list in each message. */
+function lintSteps(steps: RecordingStep[], label: string): string[] {
   const problems: string[] = [];
   const runtimeIds = new Set<string>();
   // BC's recorder refers to the page that was open when recording started (the start page) by a
   // runtimeRef that no page-shown defines; the first step uses it.
-  const startRef = rec.steps[0]?.type !== 'page-shown' ? rec.steps[0]?.target?.[0]?.['runtimeRef'] : undefined;
+  const startRef = steps[0]?.type !== 'page-shown' ? steps[0]?.target?.[0]?.['runtimeRef'] : undefined;
   if (typeof startRef === 'string') runtimeIds.add(startRef);
-  rec.steps.forEach((step, i) => {
-    if (!KNOWN_TYPES.has(step.type)) problems.push(`step ${i}: unknown step type "${step.type}"`);
+  steps.forEach((step, i) => {
+    if (!KNOWN_TYPES.has(step.type)) problems.push(`${label} ${i}: unknown step type "${step.type}"`);
     if (step.type === 'page-shown' && typeof step.runtimeId === 'string') runtimeIds.add(step.runtimeId);
     for (const t of step.target ?? []) {
       const ref = t['runtimeRef'];
       if (typeof ref === 'string' && !runtimeIds.has(ref)) {
-        problems.push(`step ${i}: runtimeRef "${ref}" has no earlier page-shown runtimeId`);
+        problems.push(`${label} ${i}: runtimeRef "${ref}" has no earlier page-shown runtimeId`);
       }
     }
     if ((step.type === 'input' || step.type === 'validate') && step.value === undefined) {
-      problems.push(`step ${i}: ${step.type} step has no value`);
+      problems.push(`${label} ${i}: ${step.type} step has no value`);
     }
     const rowProblem = step.type === 'set-current-row' ? rowStepProblem(step) : undefined;
-    if (rowProblem) problems.push(`step ${i}: ${rowProblem}`);
+    if (rowProblem) problems.push(`${label} ${i}: ${rowProblem}`);
   });
+  return problems;
+}
+
+/** Problems that would make BC's engine skip or misreport steps. Empty = fine. */
+export function lintRecording(rec: Recording): string[] {
+  const problems = lintSteps(rec.steps, 'step');
+  if (rec.prepare !== undefined) {
+    // Each list is played in its own session, so a runtimeRef counts only within its own list.
+    if (!Array.isArray(rec.prepare)) problems.push('prepare must be a list of steps');
+    else problems.push(...lintSteps(rec.prepare, 'prepare step'));
+  }
   // A flow that ends on a link out of BC (a bank's login opened by a drill-down) has no outcome
   // left to validate inside BC.
   const last = rec.steps.at(-1);
@@ -123,7 +151,7 @@ export function loadVideoInputs(dir: string): { recording: Recording; hints: Sta
   if (!existsSync(recordingPath)) throw new Error(`recording.yml not found in ${dir}`);
   const recording = parse(readFileSync(recordingPath, 'utf-8')) as Recording;
   // Some editors HTML-escape the <caption> markup; the cursor and staging read it from here.
-  for (const step of recording.steps ?? []) {
+  for (const step of [...(recording.steps ?? []), ...(Array.isArray(recording.prepare) ? recording.prepare : [])]) {
     if (typeof step.description === 'string') step.description = decodeEntities(step.description);
   }
 

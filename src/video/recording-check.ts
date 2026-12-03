@@ -1,7 +1,7 @@
 import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { stringify } from 'yaml';
-import { lintRecording, loadVideoInputs } from './recording.ts';
+import { lintRecording, loadVideoInputs, prepareRecording } from './recording.ts';
 import { fieldGroupsFor, lintRecordingNames } from './symbols.ts';
 import type { SymbolIndex } from './symbols.ts';
 
@@ -23,6 +23,9 @@ export function checkRecording(itemDir: string, index: SymbolIndex): string[] {
     return [err instanceof Error ? err.message : String(err)];
   }
   const problems = [...lintRecording(recording), ...lintRecordingNames(recording, index)];
+  // The prepare steps run off camera, but against the same pages: their names are checked too.
+  const prepare = prepareRecording(recording);
+  if (prepare) problems.push(...lintRecordingNames(prepare, index).map((p) => `prepare ${p}`));
   if (problems.length === 0) {
     writeFileSync(join(itemDir, 'recording.staging.yml'), stringify(fieldGroupsFor(recording, index)));
   }

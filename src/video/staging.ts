@@ -112,11 +112,16 @@ export async function visibility(target: Locator | undefined): Promise<Visibilit
  * (flicker) and the cursor points at controls the viewer can't see. Only buttons that would widen
  * are clicked, never one that would narrow again. Returns how many it clicked.
  */
+export const WIDEN_TITLES = ['Maximize the page', 'Maximize', 'Expand the page', 'Expand'];
+
 export async function expandPages(frame: Frame): Promise<number> {
   const buttons = [
     frame.locator('[title="Show wide layout view"]').filter({ visible: true }),
     // The FactBox pane takes ~330 px from line grids; collapsed, fewer columns scroll out of view.
     frame.locator('[title="Collapse the FactBox pane"]').filter({ visible: true }),
+    // Dialogs and wizards (BC 29): the button has only a title, and its icon glyph is its accessible
+    // name, so a search by role and name never finds it (item 88846: no wizard was maximized).
+    frame.locator(WIDEN_TITLES.map((t) => `button[title="${t}" i]`).join(', ')).filter({ visible: true }),
     // Exact names only, so FastTab headers and "Show more" never match; BC may add a shortcut.
     frame.getByRole('button', { name: /^(expand|maximize)( the page| page)?(\s*\(.*\))?$/i }).filter({ visible: true }),
   ];

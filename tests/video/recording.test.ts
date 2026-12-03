@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { parse } from 'yaml';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { decodeEntities, lintRecording, loadVideoInputs, narrateFromFilter } from '../../src/video/recording.ts';
+import { decodeEntities, lintRecording, loadVideoInputs, narrateFromFilter, prepareRecording } from '../../src/video/recording.ts';
 import type { Recording } from '../../src/video/recording.ts';
 
 const good: Recording = {
@@ -60,6 +60,37 @@ describe('lintRecording', () => {
       ],
     };
     expect(lintRecording(bad)).toContain('step 1: runtimeRef "zzz" has no earlier page-shown runtimeId');
+  });
+
+  describe('prepare steps (played off camera before the video)', () => {
+    const next = { type: 'invoke', target: [{ page: 'Wizard' }, { action: 'ActionNext' }] };
+
+    test('accepted, and need no validate of their own', () => {
+      expect(lintRecording({ ...good, prepare: [next] })).toEqual([]);
+    });
+
+    test('checked like steps, with their own label', () => {
+      const problems = lintRecording({ ...good, prepare: [{ type: 'action' }, { type: 'input', target: [{ page: 'Wizard' }, { field: 'X' }] }] });
+      expect(problems).toContain('prepare step 0: unknown step type "action"');
+      expect(problems).toContain('prepare step 1: input step has no value');
+    });
+
+    test('a runtimeRef counts only inside its own list: prepare runs in another session', () => {
+      const onCard = { type: 'invoke', target: [{ page: 'Bank Account Card', runtimeRef: 'bhi' }, { action: 'A' }] };
+      expect(lintRecording({ ...good, prepare: [next, onCard] })).toContain('prepare step 1: runtimeRef "bhi" has no earlier page-shown runtimeId');
+    });
+
+    test('must be a list', () => {
+      expect(lintRecording({ ...good, prepare: 1 as unknown as Recording['steps'] })).toContain('prepare must be a list of steps');
+    });
+
+    test('prepareRecording: the prepare steps as a recording from the same start page', () => {
+      expect(prepareRecording(good)).toBeUndefined();
+      expect(prepareRecording({ ...good, prepare: [] })).toBeUndefined();
+      const prepare = prepareRecording({ ...good, prepare: [next] })!;
+      expect(prepare.start).toEqual({ profile: 'BUSINESS MANAGER' });
+      expect(prepare.steps).toEqual([next]);
+    });
   });
 
   test('requires a value on input and validate steps', () => {

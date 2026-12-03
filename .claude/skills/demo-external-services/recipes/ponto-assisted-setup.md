@@ -67,6 +67,8 @@ The general setup import may not carry every row: the `PaymentActivation` rows c
 
 Do not click the consent link or the activation link. Both open another site, and that site is not reachable. Press Next to move on. Close the wizard with Finish.
 
+Put the first Next of the "Set up Bank Account" wizard (page "CTS-CB MultiBankAccAssistSetup", action `ActionNext`) in `prepare` as well as in `steps`. The first time it runs in a company, it looks up the bank and imports the setup files for every bank account without a bank code (`InitAndSetupBankAccount` calls `ResolveBankForBankAccount` for each one). On item 88846 that took 39 seconds on camera. The result is stored on the bank accounts and banks, and closing the wizard does not remove it, so the same Next is fast in the video.
+
 In the "Set up Bank Account" wizard, pick the bank account by value: a `set-current-row` step with `targetRecord.where.value: PONTO-NEW`, then `validate` `No.`. The list holds every bank account of the company and opens on its last row, so do not count rows.
 
 ## Variants

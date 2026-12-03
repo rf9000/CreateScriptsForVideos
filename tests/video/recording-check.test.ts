@@ -47,6 +47,14 @@ describe('checkRecording', () => {
     expect(existsSync(join(dir, 'recording.staging.yml'))).toBe(false);
   });
 
+  test('prepare steps: names are checked against the symbols too', () => {
+    const prepare = (field: string) => good.replace('steps:', `prepare:\n  - type: focus\n    target: [{ page: Bank Account Card }, { field: ${field} }]\nsteps:`);
+    expect(checkRecording(itemDir(prepare('IBAN')), index)).toEqual([]);
+    expect(checkRecording(itemDir(prepare('IBANN')), index)).toContain(
+      'prepare step 0: field "IBANN" is not on page "Bank Account Card" (did you mean "IBAN"?)',
+    );
+  });
+
   test('missing recording.yml is a problem, not a crash', () => {
     expect(checkRecording(mkdtempSync(join(tmpdir(), 'empty-')), index)[0]).toContain('recording.yml not found');
   });
