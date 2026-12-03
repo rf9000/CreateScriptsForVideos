@@ -8,7 +8,7 @@ import { awaitFrame, errorText, openSession, play } from './bc-session.ts';
 import type { PlayResult } from './bc-session.ts';
 import { pickRowByValue, rowValueOf } from './row-pick.ts';
 import { prepareRecording } from './recording.ts';
-import type { Recording, StagingHints } from './recording.ts';
+import type { Recording, RecordingStep, StagingHints } from './recording.ts';
 
 /**
  * Records a demo one step at a time. BC's replay engine executes each step;
@@ -74,6 +74,8 @@ export type RecordResult = {
 const AFTER_STEP_PAUSE_MS = 700;
 /** Breath between two narration clips. */
 const NARRATION_GAP_MS = 400;
+/** A page that opens stays on screen at least this long before the step that closes it plays. */
+export const MIN_PAGE_OPEN_MS = 3000;
 /** Hold on the final state after the last narration. */
 const END_TAIL_MS = 1500;
 /** Quiet start on the first page, so the first narrated words don't land on the video's first frame. */
@@ -154,6 +156,33 @@ export function waitBeforeStep(narrated: boolean, nowMs: number, narrationEndsAt
 /** Visible steps get a short pause; page-shown/validate/wait are invisible and get none. */
 export function pauseAfterStep(type: string): number {
   return PASSIVE.has(type) ? 0 : AFTER_STEP_PAUSE_MS;
+}
+
+/**
+ * The page a step makes go away: the `runtimeId` of the `page-closed` marker that follows it
+ * (before the next visible step), or the page a `close-page` step names. Undefined for a step
+ * that closes nothing. A lookup's OK, a picker's Choose, a consent's "I accept" and a card's close
+ * all read the same here: the recording says which page left, not how.
+ */
+export function pageClosedBy(steps: RecordingStep[], index: number): string | undefined {
+  const step = steps[index];
+  if (!step || PASSIVE.has(step.type)) return undefined;
+  for (let i = index + 1; i < steps.length && PASSIVE.has(steps[i]!.type); i++) {
+    const next = steps[i]!;
+    if (next.type === 'page-closed' && typeof next.runtimeId === 'string') return next.runtimeId;
+  }
+  if (step.type !== 'close-page') return undefined;
+  const ref = step.target?.find((t) => typeof t['runtimeRef'] === 'string')?.['runtimeRef'];
+  return typeof ref === 'string' ? ref : undefined;
+}
+
+/**
+ * How long to hold before a step that closes a page, so the page has been on screen for
+ * MIN_PAGE_OPEN_MS. A page that opens and is gone within a second reads as a flicker: the viewer
+ * cannot tell what it was, even when it only served to pick a value.
+ */
+export function waitBeforeClose(shownAtMs: number | undefined, nowMs: number): number {
+  return shownAtMs === undefined ? 0 : Math.max(0, shownAtMs + MIN_PAGE_OPEN_MS - nowMs);
 }
 
 /** After the last step: let the last narration finish, then hold briefly on the result. */
@@ -240,6 +269,8 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
     await page.waitForTimeout(LEAD_IN_MS);
 
     let narrationEndsAt = 0;
+    // When each page opened (by its runtimeId, ms since the video started), for the hold before it closes.
+    const shownAt = new Map<string, number>();
     for (const [index, step] of opts.recording.steps.entries()) {
       const t0 = Date.now();
       const passive = PASSIVE.has(step.type);
@@ -247,7 +278,11 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
       try {
         // The narration starts with the step's visuals (cursor, typing), not after them.
         const clip = opts.holds.get(index);
-        const wait = waitBeforeStep(clip !== undefined, Date.now() - videoStart, narrationEndsAt);
+        if (step.type === 'page-shown' && typeof step.runtimeId === 'string') shownAt.set(step.runtimeId, Date.now() - videoStart);
+        const closing = pageClosedBy(opts.recording.steps, index);
+        const hold = waitBeforeClose(closing === undefined ? undefined : shownAt.get(closing), Date.now() - videoStart);
+        if (hold > 0) entry.staging.push(`held ${hold} ms: the page it closes had just opened`);
+        const wait = Math.max(hold, waitBeforeStep(clip !== undefined, Date.now() - videoStart, narrationEndsAt));
         entry.waitMs = wait;
         if (wait > 0) await page.waitForTimeout(wait);
         const stepStart = Date.now() - videoStart;

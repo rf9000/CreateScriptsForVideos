@@ -176,6 +176,11 @@ Rules:
   `LookupOk`. Any other page you leave (a card, before the next step on its list) needs a
   `close-page` step first, then its `page-closed`. Without it the card stays open and the next
   step on the list fails.
+- Every step that makes a page go away is followed by that page's `page-closed` marker: a lookup's
+  OK, a picker's Choose, a dialog's accept button, a `close-page`. The recorder reads the marker to
+  know which page a step closes, and holds the page on screen for a few seconds first, so a page
+  that only serves to pick a value is not gone before the viewer has seen it. A missing marker
+  means no hold.
 - `set-current-row` with `relative` is only for rows the recording itself created, such as the
   lines of a document it just made. Every other list part, a wizard's list included, is picked by
   value: `targetRecord: where: value: <text>`. The value is the row's key (`No.`, `Code`), and
@@ -247,6 +252,10 @@ steps:
   0: Choose New to create a bank account.
   2: Enter the IBAN. Continia Banking looks up the bank and fills in the details.
 ```
+
+Say what a page is when it opens: narrate the step that opens a page (or the first step on it), in
+one sentence, also for a page the flow only passes through. The viewer then knows why it appeared
+before it closes again.
 
 The voice starts with the picture: narrate step 0, so the video does not open in silence. Where
 `filter` and filter `input` steps find a record, key the sentence about opening it to the first of

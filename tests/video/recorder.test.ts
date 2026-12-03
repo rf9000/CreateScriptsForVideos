@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import type { Page } from 'playwright';
-import { pauseAfterStep, playPrepare, sameValue, sliceFor, stageSafely, waitAtEnd, waitBeforeStep } from '../../src/video/recorder.ts';
+import { MIN_PAGE_OPEN_MS, pageClosedBy, pauseAfterStep, playPrepare, sameValue, sliceFor, stageSafely, waitAtEnd, waitBeforeClose, waitBeforeStep } from '../../src/video/recorder.ts';
 import type { PrepareLog } from '../../src/video/recorder.ts';
 import { errorText, startUrl, wizardMove } from '../../src/video/bc-session.ts';
 import type { Recording } from '../../src/video/recording.ts';
@@ -137,5 +137,39 @@ describe('sameValue', () => {
     expect(sameValue('21000021', '021000021')).toBe(false);
     expect(sameValue('021000021', '021000021')).toBe(true);
     expect(sameValue('0.50', '0.5')).toBe(true);
+  });
+});
+
+describe('a page stays on screen before it closes', () => {
+  const steps: Recording['steps'] = [
+    { type: 'invoke', target: [{ page: 'Wizard', runtimeRef: 'p2' }, { action: 'ChangeProvider' }] },
+    { type: 'page-shown', source: { page: 'Picker' }, modal: true, runtimeId: 'p3' },
+    { type: 'validate', target: [{ page: 'Picker', runtimeRef: 'p3' }, { repeater: 'General' }, { field: 'Code' }], operation: '=', value: 'ECB' },
+    { type: 'invoke', target: [{ page: 'Picker', runtimeRef: 'p3' }, { action: 'Choose' }] },
+    { type: 'page-closed', source: { page: 'Picker' }, runtimeId: 'p3' },
+    { type: 'invoke', target: [{ page: 'Wizard', runtimeRef: 'p2' }, { action: 'Preview' }] },
+    { type: 'page-shown', source: { page: 'Rates' }, modal: false, runtimeId: 'p4' },
+    { type: 'close-page', target: [{ page: 'Rates', runtimeRef: 'p4' }] },
+  ];
+
+  test('pageClosedBy names the page of the page-closed marker that follows the step', () => {
+    expect(pageClosedBy(steps, 3)).toBe('p3');
+  });
+
+  test('a step that opens a page, a passive step and a step with no marker close nothing', () => {
+    expect(pageClosedBy(steps, 0)).toBeUndefined();
+    expect(pageClosedBy(steps, 2)).toBeUndefined();
+    expect(pageClosedBy(steps, 5)).toBeUndefined();
+  });
+
+  test('a close-page step names its page even when the marker is missing', () => {
+    expect(pageClosedBy(steps, 7)).toBe('p4');
+  });
+
+  test('waitBeforeClose holds for the rest of the minimum time, and not at all for a page open long enough', () => {
+    expect(waitBeforeClose(10_000, 10_400)).toBe(MIN_PAGE_OPEN_MS - 400);
+    expect(waitBeforeClose(10_000, 10_000 + MIN_PAGE_OPEN_MS)).toBe(0);
+    expect(waitBeforeClose(10_000, 60_000)).toBe(0);
+    expect(waitBeforeClose(undefined, 10_400)).toBe(0);
   });
 });
