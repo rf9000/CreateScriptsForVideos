@@ -335,6 +335,15 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
         }
         const tAfter = Date.now();
         await awaitFrame(page).catch(() => {});
+        // A page this step opened is widened at once. Left to the next step's staging, it stayed
+        // small through that step's narration wait (item 88846: "Set up Ponto" for about 10 s).
+        if (!entry.error) {
+          const opened = await awaitFrame(page).then(expandPages).catch(() => 0);
+          if (opened > 0) {
+            entry.staging.push('expanded page after the step');
+            await awaitFrame(page).catch(() => {});
+          }
+        }
         if (!entry.error && !passive && step.type !== 'navigate' && step.type !== 'invoke') {
           const after = await findTarget(await awaitFrame(page), step).catch(() => undefined);
           entry.visibleAfter = await visibility(after);
