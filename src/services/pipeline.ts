@@ -343,15 +343,22 @@ export async function runPipeline(
   if (!loaded && context.source) state.source = context.source;
   // A seam item without a pull request gets its source after generate (newest main).
   let source = state.source;
-  // Read after generate; until then a seam item counts as derived.
-  let recipes: Recipe[] = [];
+  // Read once, on first use; a failure path of a resumed seam item may need them before the seam step.
+  let recipes: Recipe[] | undefined;
+  const loadedRecipes = (): Recipe[] => (recipes ??= deps.loadRecipes());
 
   const seam = () => {
     const generated = state.generate;
     if (!generated?.demoSeam) return undefined;
     // A state file from before the seam has none of these fields.
     const names = generated.recipes ?? [];
-    return { services: generated.services ?? [], recipes: names, status: seamStatus(names, recipes) };
+    let status: 'proven' | 'derived' = 'derived';
+    try {
+      status = seamStatus(names, loadedRecipes());
+    } catch {
+      // Unreadable recipes prove nothing; the seam step reports them as a failure.
+    }
+    return { services: generated.services ?? [], recipes: names, status };
   };
 
   const base = () => ({
@@ -448,7 +455,7 @@ export async function runPipeline(
       }
     }
 
-    const brief = buildBrief(context, source);
+    let brief = buildBrief(context, source);
     let where = pathsBlock(config, product, repoPath, paths);
 
     // A. Generate: research, PTE, recording script.
@@ -475,17 +482,27 @@ export async function runPipeline(
     }
 
     // Demo seam, on every run: a resume may come from a state file written before the seam.
+    let allRecipes: Recipe[];
     try {
-      recipes = deps.loadRecipes();
+      allRecipes = loadedRecipes();
     } catch (err) {
       return failed(`demo recipes could not be read: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (!state.generate.demoSeam) {
       // Backstop: a flow that needs canned answers would otherwise give a short video without a word.
-      const opened = recipeOpenedBy(deps.readScript(paths.scriptPath), recipes);
+      let script: string;
+      try {
+        script = deps.readScript(paths.scriptPath);
+      } catch (err) {
+        return failed(`recording script could not be read: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const opened = recipeOpenedBy(script, allRecipes);
       if (opened) {
         return failed(`the script opens ${opened.page}, which needs the demo seam (recipe ${opened.recipe.name})`);
       }
+    } else if (!product.demoSeam) {
+      // Fails before an environment exists; applyDemoSeam would say the same in the branch stage.
+      return failed(`demo seam could not be applied: product "${product.key}" has no demo seam`);
     } else if (!state.source) {
       // A seam item is built from source; without a pull request that is the newest main.
       try {
@@ -502,6 +519,8 @@ export async function runPipeline(
         // The finally below releases it, as it does every checkout.
         return failed(`checkout of ${sourceLabel(source)} failed: ${err instanceof Error ? err.message : String(err)}`);
       }
+      // The later stages get the prompts a resume of this item would give them.
+      brief = buildBrief(context, source);
       readDirs = [repoPath];
       productApps = deps.discoverApps(repoPath);
       countryDir = countryAppDir(productApps, product, config.envLocalization);
@@ -690,7 +709,7 @@ export async function runPipeline(
           `- Write: ${join(itemDir, 'recording.yml')} and ${join(itemDir, 'narration.yml')}`,
           `- Look up a page's real names: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>"\``,
           `- Check your recording: \`bun src/cli/index.ts recording-check "${itemDir}" "${paths.ptePath}"\``,
-          ...(state.generate.demoSeam ? [recorderRulesBlock(state.generate.recipes ?? [], recipes)] : []),
+          ...(state.generate.demoSeam ? [recorderRulesBlock(state.generate.recipes ?? [], loadedRecipes())] : []),
         ].filter(Boolean).join('\n\n');
         const run = await runAgentStage(config, 'recording', ['invariants', 'recording'], recordingPrompt, recordingOutputSchema, deps.stageDeps, readDirs);
         if (!record(run)) return videoFailed(run.error);

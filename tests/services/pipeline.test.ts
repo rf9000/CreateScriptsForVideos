@@ -872,6 +872,58 @@ describe('runPipeline — demo seam', () => {
     return String(call?.[0].prompt);
   }
 
+  test('a fresh seam item without a pull request names its source in the later prompts, as a resume does', async () => {
+    const query = seamQuery();
+    const { deps } = makeDeps({ query });
+    await runPipeline(testConfig(), context, {}, deps);
+    expect(promptOf(query, 'validate')).toContain('Source: branch main, commit main0123.');
+    expect(promptOf(query, 'deploy')).toContain('Source: branch main, commit main0123.');
+    expect(promptOf(query, 'generate')).not.toContain('Source: branch main');
+  });
+
+  test('a script that cannot be read fails the item', async () => {
+    const { deps, cli } = makeDeps();
+    deps.readScript.mockImplementation(() => {
+      throw new Error('ENOENT: no such file');
+    });
+    const result = await runPipeline(testConfig(), context, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('recording script could not be read: ENOENT: no such file');
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('a seam item on a product without a demo seam fails right after generate', async () => {
+    const { demoSeam: _seam, ...noSeam } = banking;
+    const config = testConfig({ products: [noSeam] });
+    const { deps, cli, query } = makeDeps({ query: seamQuery() });
+    const result = await runPipeline(config, context, {}, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('demo seam could not be applied: product "banking" has no demo seam');
+    expect(deps.mainSource).not.toHaveBeenCalled();
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  test('an early failure of a resumed seam item still reports the recipe status', async () => {
+    const saved: PipelineState = { productKey: 'banking', generate: seamGenerate as PipelineState['generate'] };
+    const { deps } = makeDeps({ saved });
+    // The earliest failure after the state is loaded: a product other than the saved one.
+    const result = await runPipeline(testConfig(), { ...context, productKey: 'dc' }, { resume: true }, deps);
+    expect(result.status).toBe('failed');
+    expect(result.demoSeam).toEqual({ services: ['Ponto'], recipes: ['ponto-assisted-setup'], status: 'proven' });
+  });
+
+  test('recipes that cannot be read on an early failure leave the status derived', async () => {
+    const saved: PipelineState = { productKey: 'banking', generate: seamGenerate as PipelineState['generate'] };
+    const { deps } = makeDeps({ saved });
+    deps.loadRecipes.mockImplementation(() => {
+      throw new Error('broken');
+    });
+    const result = await runPipeline(testConfig(), { ...context, productKey: 'dc' }, { resume: true }, deps);
+    expect(result.status).toBe('failed');
+    expect(result.demoSeam?.status).toBe('derived');
+  });
+
   test('a seam item with a pull request: seam is applied after restore and before the publish', async () => {
     const { deps, source } = makeDeps({ query: seamQuery() });
     const result = await runPipeline(testConfig(), withPr, {}, deps);
