@@ -41,7 +41,10 @@ Follow `references/data-research-strategy.md`. In outline:
 3. Recurse up to depth 3.
 4. Trace the code path of every action the demo clicks. Static table relations miss runtime
    validations (`Error`, `TestField`, `if not Get() then Error`), and those are the usual reason a
-   demo fails on camera.
+   demo fails on camera. A feature switch is one of them: a call to `IsFeatureEnabled` (codeunit
+   "CTS-CB Feature Mgt.", or a wrapper such as `EnsureFeatureEnabled`) stops the flow with
+   "<feature> is not yet available" until the feature is enabled in Continia Feature Management.
+   Note the feature code; Phase 3 says how the PTE enables it.
 5. Mine the `*-test/` apps: Library `Create*()` procedures are compiler- and runtime-validated
    field references, and Given-When-Then test methods map onto demo setup, action, and result.
 6. Topologically sort the tables so dependencies are created first.
@@ -75,6 +78,23 @@ Follow `references/al-template.md` for the file contents. The essentials:
 - Fields from Continia table extensions (field IDs 71553575 and up) are set through RecordRef,
   because the compiler resolves `Record` against the base table symbol.
 - Use enum AL identifiers (`PAIN001`), not captions (`pain.001`); check the enum's `.al` file.
+- A feature the flow needs (Phase 2, step 4) is enabled by the install codeunit, never by the
+  presenter. The features are the values of enum "CTS-CB Feature"
+  (`base-application/Feature Management/Feature.Enum.al`, extended by other apps); the value name is
+  the feature code. Read the codeunit the value names for "CTS-CB IFeature Enable":
+  - Its `OnBeforeEnableFeature` opens no page (or the value names none): call
+    `EnableFeature('<code>')` on codeunit "CTS-CB Feature Mgt.", as
+    `banking-demo/Install/DemoInstall.codeunit.al` does.
+  - Its `OnBeforeEnableFeature` asks for a password (Ponto `87070`, JP Morgan `79685`): an install
+    has no user to answer, so `EnableFeature` fails there. Insert the row the switch reads instead:
+    table "CSC App Feature" (Continia Core), "App Code" = `ProductCode()` of codeunit
+    "CTS-CB Core Mgt.", "Feature Code" = the code. Add Continia Core to the PTE's dependencies (copy
+    the entry from `base-application/app.json`) and `tabledata "CSC App Feature" = RI` to the
+    codeunit's permissions.
+  - In `VerifyDemoData()`, check with `IsFeatureEnabled(<app code>, '<code>')` of codeunit
+    "CSC Feature Management" and raise an error when it is false. Use that codeunit, not
+    "CTS-CB Feature Mgt.": the latter throws on a code the checkout's enum does not have.
+  - Enable only a code the checkout's enum has. Log each enabled feature as an assumption.
 - Create only what the flow touches: 2-3 records per entity, with country-appropriate sample values.
 - COMPLEX tables (bank systems, authentication) are created directly in the PTE, modelled on
   `banking-demo/General/Codeunits/NonLocalized/SetupBankAcc.Codeunit.al`. When the data is baseline

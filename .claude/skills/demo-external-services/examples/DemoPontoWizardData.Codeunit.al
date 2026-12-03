@@ -7,7 +7,8 @@ codeunit 50002 "Demo Ponto Wizard Data"
         tabledata "CTS-CB Bank" = RIM,
         tabledata "CTS-CB Bank System" = RIM,
         tabledata "CTS-CB Bank System Mapping2" = RIM,
-        tabledata "CTS-CB Bank System Active Map" = RIM;
+        tabledata "CTS-CB Bank System Active Map" = RIM,
+        tabledata "CSC App Feature" = RI;
     Subtype = Install;
 
     trigger OnInstallAppPerCompany()
@@ -21,17 +22,43 @@ codeunit 50002 "Demo Ponto Wizard Data"
         BankAccountNoTok: Label 'PONTO-NEW', Locked = true;
         IbanTok: Label 'BE68539007547034', Locked = true;
         ETagTok: Label 'DEMO-SEAM', Locked = true;
+        PontoFeatureCodeTok: Label '87070', Locked = true;
 
     procedure Seed()
     var
         DemoPontoAnswers: Codeunit "Demo Ponto Answers";
     begin
+        EnablePontoFeature();
         CreateBankSystem();
         CreateBank();
         CreateMapping();
         CreateActiveMap();
         CreateBankAccount();
         DemoPontoAnswers.EnsureUrlRows();
+    end;
+
+    /// <summary>
+    /// The Ponto setup stops with "Ponto Direct Communication is not yet available." until feature 87070 is
+    /// enabled. EnableFeature asks for a password in a page, which an install cannot answer, so the row the
+    /// switch reads is inserted directly. Leave this out when the checkout's enum "CTS-CB Feature" has no 87070.
+    /// </summary>
+    local procedure EnablePontoFeature()
+    var
+        AppFeature: Record "CSC App Feature";
+        CSCFeatureManagement: Codeunit "CSC Feature Management";
+        CoreMgt: Codeunit "CTS-CB Core Mgt.";
+        AppCode: Code[10];
+        FeatureNotEnabledErr: Label 'Demo data: feature %1 is not enabled.', Comment = '%1 = feature code';
+    begin
+        AppCode := CopyStr(CoreMgt.ProductCode(), 1, MaxStrLen(AppCode));
+        if not AppFeature.Get(AppCode, PontoFeatureCodeTok) then begin
+            AppFeature.Init();
+            AppFeature."App Code" := AppCode;
+            AppFeature."Feature Code" := PontoFeatureCodeTok;
+            AppFeature.Insert();
+        end;
+        if not CSCFeatureManagement.IsFeatureEnabled(AppCode, PontoFeatureCodeTok) then
+            Error(FeatureNotEnabledErr, PontoFeatureCodeTok);
     end;
 
     local procedure CreateBankSystem()
