@@ -23,6 +23,21 @@ const activationSchema = z.strictObject({
   productCode: text,
 });
 
+const demoSeamSchema = z.strictObject({
+  /** Repo-relative folder (in this repo) of the seam AL files copied into the checkout. */
+  files: text,
+  /** Checkout-relative path of the AL file that receives the seam lines. */
+  target: text,
+  /** Text that marks a target already carrying the seam. */
+  marker: text,
+  /** AL variable declaration added to the target, without the trailing semicolon. */
+  variable: text,
+  /** The HttpRequestMessage parameter as it is declared in the target's procedures. */
+  requestParameter: text,
+  /** The sending procedures of the target that get the seam call. */
+  procedures: z.array(z.strictObject({ name: text, method: text })).min(1),
+});
+
 const profileSchema = z.strictObject({
   key: z.string().regex(/^[a-z0-9-]+$/, 'must be lowercase letters, digits or dashes'),
   name: text,
@@ -48,8 +63,11 @@ const profileSchema = z.strictObject({
   rulesetSubPath: text.optional(),
   /** App sub-path -> repo-relative ruleset replacing rulesetSubPath for that app. */
   rulesetOverrides: z.record(text, text).default({}),
+  /** How to add the demo seam to a throwaway checkout so the demo can answer HTTP calls. */
+  demoSeam: demoSeamSchema.optional(),
 });
 
+export type DemoSeamProfile = z.infer<typeof demoSeamSchema>;
 export type AppIdentity = z.infer<typeof identitySchema>;
 export type ActivationFragments = z.infer<typeof activationSchema>;
 export type ProductProfile = z.infer<typeof profileSchema> & {

@@ -28,6 +28,17 @@
   "worktreeOverlay": "config/worktree-overlay/banking",
   "rulesetSubPath": "Banking Rulesets/.cli-ruleset.json",
   "rulesetOverrides": { "banking-demo": "Banking Rulesets/Compiler.ruleset.json" },
+  "demoSeam": {
+    "files": "config/demo-seam/banking",
+    "target": "base-application/Communication/Decoupled HTTP/HttpClient.Codeunit.al",
+    "marker": "DemoHttpSeam",
+    "variable": "DemoHttpSeam: Codeunit \"CTS-CB Demo Http Seam\"",
+    "requestParameter": "HttpRequestMessageType: HttpRequestMessage",
+    "procedures": [
+      { "name": "Get", "method": "GET" }, { "name": "Post", "method": "POST" }, { "name": "Head", "method": "HEAD" },
+      { "name": "PostUtility", "method": "POST" }, { "name": "GetUtility", "method": "GET" }
+    ]
+  },
   "activation": {
     "variable": "CoreMgt: Codeunit \"CTS-CB Core Mgt.\"",
     "isActive": "CoreMgt.IsAppActive(false, false)",

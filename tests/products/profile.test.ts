@@ -131,6 +131,38 @@ describe('loadProfiles', () => {
     ).toThrow(/a\.json[\s\S]*localizationAppPattern/);
   });
 
+  const SEAM = {
+    files: 'config/demo-seam/banking',
+    target: 'base-application/Communication/Decoupled HTTP/HttpClient.Codeunit.al',
+    marker: 'DemoHttpSeam',
+    variable: 'DemoHttpSeam: Codeunit "CTS-CB Demo Http Seam"',
+    requestParameter: 'HttpRequestMessageType: HttpRequestMessage',
+    procedures: [
+      { name: 'Get', method: 'GET' }, { name: 'Post', method: 'POST' }, { name: 'Head', method: 'HEAD' },
+      { name: 'PostUtility', method: 'POST' }, { name: 'GetUtility', method: 'GET' },
+    ],
+  };
+
+  test('a profile may carry a demoSeam block', () => {
+    const [p] = loadProfiles('/products', '/repos', {}, fakeDir({ 'dc.json': { ...VALID, demoSeam: SEAM } }));
+    expect(p!.demoSeam?.procedures.map((x) => x.name)).toEqual(['Get', 'Post', 'Head', 'PostUtility', 'GetUtility']);
+  });
+
+  test('a demoSeam block without procedures is rejected', () => {
+    expect(() =>
+      loadProfiles('/products', '/repos', {}, fakeDir({ 'dc.json': { ...VALID, demoSeam: { ...SEAM, procedures: [] } } })),
+    ).toThrow(/demoSeam\.procedures/);
+  });
+
+  test('the banking profile on disk has the five sending procedures', () => {
+    const banking = loadProfiles('products', '/repos').find((p) => p.key === 'banking')!;
+    expect(banking.demoSeam?.target).toBe('base-application/Communication/Decoupled HTTP/HttpClient.Codeunit.al');
+    expect(banking.demoSeam?.procedures).toEqual([
+      { name: 'Get', method: 'GET' }, { name: 'Post', method: 'POST' }, { name: 'Head', method: 'HEAD' },
+      { name: 'PostUtility', method: 'POST' }, { name: 'GetUtility', method: 'GET' },
+    ]);
+  });
+
   test('ignores files that are not .json', () => {
     const profiles = loadProfiles('/products', '/repos', {}, fakeDir({ 'a.json': VALID, 'README.md': '# not a profile' }));
     expect(profiles).toHaveLength(1);
