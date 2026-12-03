@@ -26,8 +26,8 @@ const defaultIo: RecipeIo = {
 const frontMatterSchema = z.object({
   name: z.string().min(1),
   status: z.enum(['proven', 'derived']),
-  services: z.array(z.string()),
-  startPages: z.array(z.string()).min(1),
+  services: z.array(z.string().min(1)),
+  startPages: z.array(z.string().min(1)).min(1),
 });
 
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;

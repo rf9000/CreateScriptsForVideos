@@ -38,6 +38,14 @@ describe('demo recipes', () => {
     expect(() => loadRecipes('x', io({ 'bad.md': '---\nname: bad\nstatus: done\nservices: [A]\nstartPages: [P]\n---\n' }))).toThrow(/bad\.md/);
   });
 
+  test('a recipe with an empty start page, service or name is rejected, naming the file', () => {
+    const file = (name: string, services: string, pages: string) =>
+      io({ 'empty.md': `---\nname: ${name}\nstatus: proven\nservices: ${services}\nstartPages: ${pages}\n---\n` });
+    expect(() => loadRecipes('x', file('a', '[A]', '[""]'))).toThrow(/empty\.md/);
+    expect(() => loadRecipes('x', file('a', '[""]', '[P]'))).toThrow(/empty\.md/);
+    expect(() => loadRecipes('x', file('""', '[A]', '[P]'))).toThrow(/empty\.md/);
+  });
+
   test('a recipe file without front matter is rejected, naming the file', () => {
     expect(() => loadRecipes('x', io({ 'none.md': '# no front matter\n' }))).toThrow(/none\.md/);
   });

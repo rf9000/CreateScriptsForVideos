@@ -14,7 +14,7 @@ This recipe lets the demo extension answer the Ponto calls of the Ponto assisted
 
 The flow starts in Bank Accounts. Open a bank account and run the action "Set up Bank Account". That action opens page 71553588 "CTS-CB MultiBankAccAssistSetup". That page opens page 72918643 "CTS-CB Ponto Assisted Setup", whose caption is "Set up Ponto". The wizard has the steps "Connect to Ponto" and "Activate payments in Ponto".
 
-The bank account must be the one in the seed data below, because its "CTS-CB Bank Code" selects the Ponto bank.
+The bank account must be the one in the seed data below. In codeunit "CTS-CB Assisted Bank Acc Setup", procedure `ResolveBankForBankAccount` treats a bank code already on the bank account as authoritative, and the wizard reads the bank from it. The IBAN directory lookup is used only when the code is empty or names a bank that does not exist. The seeded account has its bank code set, so the wizard uses the seeded bank without an outside lookup.
 
 ## Calls
 
@@ -50,14 +50,14 @@ Each row below satisfies one check in the product. The install codeunit in `exam
 
 | Table | Row | Check it satisfies |
 | --- | --- | --- |
-| "CTS-CB Bank" | Code `PONTO-NEW`, with a non-empty ETag | The wizard finds the bank. The ETag lets the `HEAD` call be answered as up to date. |
-| "CTS-CB Bank System" | Code `PONTO`, communication type Ponto, with a non-empty ETag | The wizard finds the bank system. The ETag lets the `HEAD` call be answered as up to date. |
-| "CTS-CB Bank System Mapping2" | Bank `PONTO-NEW`, bank system `PONTO`, supported communication Ponto | `DoesABankExist`. Without this row the wizard shows "The bank is not supported". |
-| "CTS-CB Bank System Active Map" | Bank `PONTO-NEW`, bank system `PONTO`, import/export communication type Direct, `Active` true | The bank has an active direct communication entry. |
-| "Bank Account" | `IBAN` equal to the `reference` of the accounts answer (`BE68539007547034`), "CTS-CB Bank Code" set to `PONTO-NEW` | The wizard links the account that the accounts answer lists. |
+| "CTS-CB Bank" | Code `PONTO-NEW`, with a non-empty ETag | Codeunit "CTS-CB Import Setup" (`BankSetupUpToDate`) compares the stored ETag with the ETag of the `HEAD` call. Equal means no setup file is fetched. The stored ETag must be non-empty, because the product treats an empty ETag from the call as a failure. |
+| "CTS-CB Bank System" | Code `PONTO`, communication type Ponto, with a non-empty ETag | The row must exist with communication type Ponto. What else the wizard reads from it is not recorded. The ETag works as for "CTS-CB Bank" (`BankSystemSetupUpToDate`). |
+| "CTS-CB Bank System Mapping2" | Bank `PONTO-NEW`, bank system `PONTO`, supported communication Ponto | Page 71553588, procedure `DoesABankExist`: with no row for the bank code the step shows "The bank is not supported". The same table gives the wizard the bank system code for the bank (`SetBankSystemFromMapping`). |
+| "CTS-CB Bank System Active Map" | Bank `PONTO-NEW`, bank system `PONTO`, import/export communication type Direct, `Active` true | Which check reads this row is not recorded. The row was present in the run that reached Finish. |
+| "Bank Account" | `IBAN` equal to the `reference` of the accounts answer (`BE68539007547034`), "CTS-CB Bank Code" set to `PONTO-NEW` | The wizard maps the Ponto account to the Business Central bank account with that IBAN on its own, and no step asks the user to pick. Which procedure does the match is not recorded. The bank code is explained under "Where the flow starts". |
 | "CTS-CB Url" | One row for each of the seven names in the Calls section | `Urls.GetUrl(<Name>)` returns a pattern. An empty value or a missing row makes the call impossible to match. |
 
-The setup data import can overwrite or leave out "CTS-CB Url" rows. The example answering codeunit therefore fills any missing or empty row after the setup import (event `OnAfterImportGeneralSetup` of codeunit "CTS-CB Import Setup") and again at install. A row is filled with `https://demo.invalid/public-api/v1/%1/<name in lower case>`.
+The general setup import may not carry every row: the `PaymentActivation` rows come with a later setup-files branch. The example answering codeunit therefore fills any missing or empty row after the setup import (event `OnAfterImportGeneralSetup` of codeunit "CTS-CB Import Setup") and again at install. A row is filled with `https://demo.invalid/public-api/v1/%1/<name in lower case>`.
 
 ## Recorder rules
 
