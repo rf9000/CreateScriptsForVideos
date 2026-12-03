@@ -21,6 +21,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - **Tag-driven discovery** — WIQL narrows to candidates by tag substring + the products' area paths; exact tag match in code
 - **Product profiles** — `products/<key>.json` holds what differs per product (area paths, repo, identity, activation, country apps); the item's area path selects one, and pipeline code reads the profile, never a product constant
 - **PR branch demos** — an item that links an active PR to `main` is built from the PR head commit, and an item whose PR to `main` is completed is built from the newest commit on `main`: `src/services/product-source.ts` keeps a bare mirror and a detached checkout per item under `STATE_DIR`, and the `branch` stage publishes the changed apps. `PR_BRANCH_DEMOS=false` turns it off; an unreadable PR fails the item, never falls back to `main`
+- **Demo seam** — a flow that needs an answer from a bank, Ponto or a payment service provider is built from source with 13 added lines and two copied files from `config/demo-seam/`, and the demo PTE answers the HTTP calls with canned data (skill `demo-external-services`, recipes in its `recipes/` folder). The seam exists only in the per-item checkout, never in the product repository. A seam item without a pull request is built from the newest commit on `main`; a seam that cannot be applied fails the item
 
 ## Commands
 
@@ -38,6 +39,7 @@ CreateScriptsForVideos watches Azure DevOps for work items tagged `create script
 - `src/server/` — internal control API for the monitor dashboard (DemoPortal sign-in)
 - `src/services/` — processor, watcher, pipeline, agent stages, continia CLI wrapper, pruner
 - `config/worktree-overlay/` — per-product files copied into a PR checkout (a ruleset not in Git; see config/worktree-overlay/README.md)
+- `config/demo-seam/` — per-product seam files copied into a seam item's checkout (see config/demo-seam/README.md)
 - `src/types/` — shared interfaces
 - `src/cli/` — entrypoint (`watch`, `run-once`, `test-item [--resume]`)
 - `src/video/` — demo video: recording lint, BC replay session, cosmetic staging, narration, composition

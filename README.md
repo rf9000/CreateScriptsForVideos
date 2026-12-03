@@ -51,6 +51,14 @@ The checkout lives under `STATE_DIR`: a bare mirror at `repos/<repoDir>.git` and
 
 Settings: `PR_BRANCH_DEMOS` (default `true`; `false` turns the feature off), `BRANCH_DEPLOY_TIMEOUT_MINUTES` (default `45`) and `STATE_DIR`. The profile fields are `adoRepository`, `testAppSubPaths`, `worktreeOverlay`, `rulesetSubPath` and `rulesetOverrides`. The overlay folder carries the ruleset file that is not in Git (`.cli-ruleset.json`); see [config/worktree-overlay/README.md](config/worktree-overlay/README.md). Roll-out steps are in [DEPLOY.md](DEPLOY.md#demos-from-a-pull-request). The reasons behind the design are in [the design](docs/superpowers/specs/2026-11-30-pr-branch-demo-design.md).
 
+### Demo seam
+
+Some flows cannot go on without an answer from a bank, Ponto or a payment service provider, and a demo environment has no agreement with them. For such an item the generate stage sets `demoSeam`, and the pipeline builds the product from source with a demo seam: 13 added lines in the product's HTTP client and two copied files from `config/demo-seam/`. The demo PTE then answers the product's HTTP calls with canned data, guided by the skill `demo-external-services` (`.claude/skills/demo-external-services/`; the recipes for known flows are in its `recipes/` folder).
+
+- The seam is applied only in the per-item checkout under `STATE_DIR`. It never reaches the product repository, and a seam that cannot be applied fails the item.
+- A seam item without a pull request is built from the newest commit on `main`. An item with a pull request is built from the PR as before.
+- The comment says which services are canned and which recipes were used, and that the environment is not for testing. The environment name ends in ` (demo seam)`.
+
 ## Getting started
 
 ```bash
@@ -71,6 +79,7 @@ Deployment on the VM (Docker) is described in [DEPLOY.md](DEPLOY.md).
 ```
 products/                      # One profile per Continia product (banking.json)
 prompts/                       # Agent stage prompts (invariants + one per stage)
+config/demo-seam/              # Seam files copied into a seam item's checkout
 .claude/skills/                # Skills the agent stages use
 src/
 ├── cli/index.ts               # CLI entry point (watch, run-once, test-item)

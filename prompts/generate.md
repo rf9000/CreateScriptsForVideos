@@ -15,9 +15,26 @@ Build the demo data and the recording script for the feature in the work item.
 A separate validation stage reviews your output next, and a deploy stage compiles and publishes it,
 so don't compile, deploy, or create environments here.
 
+### Flows that need an outside service
+
+Some flows cannot go on without an answer from a bank, Ponto or a payment service provider, and a
+demo environment has no agreement with them. Use the `demo-external-services` skill to decide
+whether the flow is one of them. If it is, the pipeline builds the product from source with a demo
+seam, and the PTE answers the product's HTTP calls with canned data.
+
+- Set `demoSeam`, `services` and `recipes` in the result.
+- With `demoSeam` true, the PTE holds the answering codeunit and the seed data the recipe lists, or
+  that you derived from the product code when no recipe covers the flow.
+- Never change files in the product repository. The pipeline puts the seam in; you write only the PTE.
+- If the recording script opens a recipe's start page while `demoSeam` is false, the pipeline fails
+  the item. Set `demoSeam` instead of working around it.
+
 Result fields:
 - `feature`: short feature name.
 - `needsBankingDemo`: true if the demo depends on baseline demo-company data from `banking-demo`
   (standard G/L accounts, search-field templates, transaction details, and so on).
 - `assumptions`: decisions you made that a reviewer should know about.
 - `gaps`: known limitations of the demo. Not presenter chores; those are not allowed.
+- `demoSeam`: true if the demo needs canned answers from an outside service, otherwise false.
+- `services`: the outside services whose answers are canned. Empty when `demoSeam` is false.
+- `recipes`: the names of the recipes you used. Empty when every answer was derived.
