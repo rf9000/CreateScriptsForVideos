@@ -36,7 +36,7 @@ Read the table `.al` file and collect every `TableRelation`. For conditional rel
 | Class | Criteria | Action |
 |-------|----------|--------|
 | COVERED | Has an entry in `management-codeunit-catalog.md` | Use the catalog entry as a field reference; create with direct `Init`/`Insert` |
-| SETUP | Standard BC setup table (General Ledger Setup, Payment Terms, Customer/Vendor/Gen. Bus./VAT Bus. Posting Group, Currency, Country/Region, No. Series) | Skip; the demo company already has it |
+| SETUP | Standard BC setup table (General Ledger Setup, Payment Terms, Customer/Vendor/Gen. Bus./VAT Bus. Posting Group, Currency, Country/Region, No. Series) | Skip; the demo company already has it. Its values are in `demo-company.md`: when the story depends on one (the local currency is `GBP`), use that value, never a guess |
 | STANDARD-BC | Standard BC master data not in the catalog (e.g. Item) | Direct `Init`/`Insert` |
 | CUSTOM | CTS-* table not in the catalog | Direct `Init`/`Insert`; look for a similar pattern in banking-demo |
 | COMPLEX | Needs multi-step setup (bank system import, authentication) | Insert minimal records directly in the PTE, modelled on `banking-demo/General/Codeunits/NonLocalized/SetupBankAcc.Codeunit.al`; for baseline demo-company data the PTE cannot reproduce, rely on `banking-demo` being published (`needsBankingDemo: true`) |

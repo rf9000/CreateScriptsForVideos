@@ -48,9 +48,13 @@ Follow `references/data-research-strategy.md`. In outline:
 5. Mine the `*-test/` apps: Library `Create*()` procedures are compiler- and runtime-validated
    field references, and Given-When-Then test methods map onto demo setup, action, and result.
 6. Topologically sort the tables so dependencies are created first.
-7. Design the initial data state for visual contrast: the first action must produce a visible
+7. Read `references/demo-company.md` before you design the story. The demo company is CRONUS
+   International Ltd. with local currency `GBP`, not an empty or Danish company. Anything the
+   screen shows because of a company-wide value must follow from the value in that file, or from a
+   value the PTE sets and `VerifyDemoData()` checks.
+8. Design the initial data state for visual contrast: the first action must produce a visible
    change, toggles start in the opposite state, resets start customized.
-8. Log the data map (tables, classifications, creation order, chosen initial state and the demo
+9. Log the data map (tables, classifications, creation order, chosen initial state and the demo
    step that drove it) as assumptions.
 
 ### Phase 3 — Generate the PTE

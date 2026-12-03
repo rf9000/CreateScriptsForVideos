@@ -39,6 +39,12 @@ Cross-check every entity and value the script tells the recorder to open, select
 what the PTE inserts. A step that depends on a record or value the PTE doesn't create is a blocker.
 Data the PTE seeds but the script never uses is a warning.
 
+A "You'll see" value that follows from a company-wide value (the local currency, the country, a
+setup field) is checked against `demo-data-orchestrator/references/demo-company.md`. The demo
+company is CRONUS International Ltd. with local currency `GBP`. A script that tells a story for
+another value is a blocker, unless the PTE sets that value without a condition and
+`VerifyDemoData()` checks it. A PTE that sets such a value "only when blank" does not set it.
+
 Any script text (starting state, narration, gaps) that asks the presenter to install an app, publish
 an extension, or prepare setup data is a blocker, because the pipeline supplies all of that. The fix
 is to seed the data in the PTE or rely on the deploy stage publishing `banking-demo`. The presenter
