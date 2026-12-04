@@ -140,6 +140,27 @@ steps:
       page: Vendor Bank Account Card
     runtimeId: p2
     description: Page <caption>Vendor Bank Account Card</caption> was closed.
+  - type: invoke                        # answer a question the code asks (Confirm): no page, no runtimeRef
+    target:
+      - dialog: Do you want to post     # words the dialog shows
+      - button: Yes                     # caption of the button to press
+    description: Answer <caption>Yes</caption>
+  - type: invoke                        # an option list (StrMenu): choose, then the button
+    target:
+      - dialog: Ship and Invoice        # one of its options, or its instruction text
+      - button: OK
+    choose: Ship and Invoice            # caption of the option to pick
+    description: Choose <caption>Ship and Invoice</caption>
+  - type: navigate                      # open another page by name, for a part that starts elsewhere
+    target:
+      - page: Vendor List
+    description: Navigate to <caption>Vendors</caption>
+  - type: page-shown
+    source:
+      page: Vendor List
+    modal: false
+    runtimeId: p3
+    description: Page <caption>Vendors</caption> was shown.
   - type: validate                      # prove the outcome with a value that is certain
     target:
       - page: Bank Account Card
@@ -199,8 +220,33 @@ Rules:
   recording needs no `validate` step after it.
 - Cover the whole flow up to that point: every step of the recording script that happens inside
   Business Central belongs in the recording. Don't stop early.
-- Add a `page-shown` step for every page that opens. For a confirmation dialog, add its
-  `page-shown` (with `modal: true`) and the button step.
+- Add a `page-shown` step for every page that opens.
+- **A dialog the code opens without a page gets a dialog step.** `Confirm` (Yes/No), `StrMenu` (an
+  option list with OK/Cancel) and `Message` (OK) are not pages: they are not in the symbols, and
+  they get no `page-shown` and no `page-closed`. Find them in the source: read the code behind
+  every action the recording invokes and every field it fills (the action's `OnAction`, the field's
+  `OnValidate`, and the procedures they call) for `Confirm(`, `StrMenu(` and `Message(`. Each one
+  that runs in the flow needs its step right after the step that triggers it, or the next step
+  fails on the open dialog.
+  - Shape (above): `type: invoke`, target `- dialog: <words it shows>` then `- button: <caption>`.
+    For a StrMenu add `choose: <option caption>`. A Message is closed with `button: OK`.
+  - `dialog` is a part of the text the dialog shows, copied from the label in the source, without
+    its placeholders: for the label `'Delete %1?'` write `Delete`. The recorder checks that the
+    open dialog shows these words and stops when another dialog is open. When the dialog is
+    Microsoft's and the source is not there to read, its title works too (`Confirm`).
+  - A dialog that opens only on some data (asked when a record already exists, when a value
+    differs) gets `optional: true`: the step is skipped when no dialog opens. Don't mark a dialog
+    optional that the flow always shows.
+  - A page of type ConfirmationDialog or StandardDialog is a page: it is in the symbols and is
+    recorded like any page (`page-shown` with `modal: true`, then `invoke` of its action).
+- **A part of the script that starts on another page is opened with `navigate`.** When the
+  recording script says "open <page> directly" or begins a new part on a page that nothing in the
+  flow links to, add `type: navigate` with `- page: <name from the symbols>`, then that page's
+  `page-shown` with a new `runtimeId`, and go on from there. `start.pageId` is only the first page;
+  "it needs another start page" is never a reason to leave a part out.
+  - Close every modal page first (a wizard, a lookup, a dialog): BC does not navigate while one is
+    open. The pages behind stay open; that is fine.
+  - Narrate the `navigate` step with where the video goes next and why.
 - **A Microsoft page the flow opens is in the symbols; find its name, don't stop there.** The
   product checkout does not hold Microsoft's source, so the recording script often describes such
   a page only by what it shows. Give the `symbols` tool a word from its name or title instead of a

@@ -217,3 +217,31 @@ describe('decodeEntities', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('lint of navigate steps', () => {
+  const validate = { type: 'validate', target: [{ page: 'P', runtimeRef: 'p' }, { field: 'F' }], value: '1' };
+
+  test('navigate to a page by name passes', () => {
+    const rec: Recording = {
+      description: 'd',
+      steps: [{ type: 'navigate', target: [{ page: 'P' }] }, { type: 'page-shown', source: { page: 'P' }, runtimeId: 'p' }, validate],
+    };
+    expect(lintRecording(rec)).toEqual([]);
+  });
+
+  test('navigate while a modal page is open is reported; after its page-closed it is not', () => {
+    const open = { type: 'page-shown', source: { page: 'Wizard' }, modal: true, runtimeId: 'w' };
+    const nav = { type: 'navigate', target: [{ page: 'P' }] };
+    const shown = { type: 'page-shown', source: { page: 'P' }, runtimeId: 'p' };
+    expect(lintRecording({ description: 'd', steps: [open, nav, shown, validate] })).toEqual([
+      'step 1: navigate while "Wizard" is open; a modal page must be closed first (its closing step, then its page-closed)',
+    ]);
+    const closed = { type: 'page-closed', source: { page: 'Wizard' }, runtimeId: 'w' };
+    expect(lintRecording({ description: 'd', steps: [open, closed, nav, shown, validate] })).toEqual([]);
+  });
+
+  test('navigate without a page is reported', () => {
+    const rec: Recording = { description: 'd', steps: [{ type: 'navigate', target: [{ action: 'Vendors' }] }, { ...validate, target: [{ page: 'P' }, { field: 'F' }] }] };
+    expect(lintRecording(rec)).toEqual(['step 0: navigate needs target [{page: <page name>}]']);
+  });
+});

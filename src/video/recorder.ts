@@ -7,7 +7,8 @@ import { dismissTeachingTips, expandPages, findTarget, stage, typeVisibly, visib
 import { awaitFrame, errorText, openSession, play } from './bc-session.ts';
 import type { PlayResult } from './bc-session.ts';
 import { pickRowByValue, rowValueOf } from './row-pick.ts';
-import { prepareRecording } from './recording.ts';
+import { answerDialog, formsText, readForms } from './dialog.ts';
+import { dialogStepOf, prepareRecording } from './recording.ts';
 import type { Recording, RecordingStep, StagingHints } from './recording.ts';
 
 /**
@@ -202,6 +203,9 @@ async function dumpFrames(page: Page, path: string): Promise<void> {
     if (icons.length) buttons.push(`[dialog icons: ${icons.join(', ')}]`);
     parts.push(`=== frame ${i} ${frame.url()}\ndialogs: ${dialogs}\nbuttons: ${buttons.map((b) => b.trim()).filter(Boolean).join(' | ')}\n${text.slice(0, 4000)}`);
   }
+  // The pages and dialogs as BC's engine sees them: the names and buttons a step can target.
+  const forms = await awaitFrame(page, 5000).then(readForms).then(formsText).catch((err) => `not read: ${String(err).split('\n')[0]}`);
+  parts.push(`=== open pages and dialogs, bottom to top\n${forms}`);
   writeFileSync(path, parts.join('\n\n'));
 }
 
@@ -271,6 +275,8 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
     let narrationEndsAt = 0;
     // When each page opened (by its runtimeId, ms since the video started), for the hold before it closes.
     const shownAt = new Map<string, number>();
+    // When the last visible step ended: a dialog it opened has been on screen since then.
+    let lastVisibleEndedAt = 0;
     for (const [index, step] of opts.recording.steps.entries()) {
       const t0 = Date.now();
       const passive = PASSIVE.has(step.type);
@@ -302,8 +308,10 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
         }
         // A row named by a value it shows is picked by the recorder (look, click), not by the engine.
         const rowValue = rowValueOf(step);
+        // A Confirm, StrMenu or Message is answered by the recorder: it has no name the engine could be given.
+        const dialog = dialogStepOf(step);
         const tStaging = Date.now();
-        if (!passive) {
+        if (!passive && !dialog) {
           // Staging only frames the shot; if it fails, the step still runs.
           await stageSafely(async () => {
             const tips = await dismissTeachingTips(frame);
@@ -359,7 +367,13 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           entry.error = pick.error;
           if (pick.cursor) entry.cursor = 'found';
         }
-        const enginePlaysStep = !committedByTyping && rowValue === undefined;
+        if (dialog) {
+          // Held from the end of the step that opened it, so it is never answered within a second.
+          const answer = await answerDialog(page, dialog, entry.staging, (nowMs) => waitBeforeClose(lastVisibleEndedAt, nowMs - videoStart));
+          entry.error = answer.error;
+          if (answer.cursor) entry.cursor = 'found';
+        }
+        const enginePlaysStep = !committedByTyping && rowValue === undefined && !dialog;
         if (enginePlaysStep) {
           try {
             const result = await play(page, sliceFor(opts.recording, index));
@@ -398,6 +412,7 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
         if (entry.error) await dumpFrames(page, join(opts.outDir, 'shots', `step-${String(index).padStart(2, '0')}.txt`)).catch(() => {});
         const pause = pauseAfterStep(step.type);
         if (!entry.error && pause > 0) await page.waitForTimeout(pause);
+        if (!passive) lastVisibleEndedAt = Date.now() - videoStart;
         timing.steps.push({ stepIndex: index, startMs: stepStart, endMs: Date.now() - videoStart });
       } catch (err) {
         // Anything else that breaks inside a step (BC never idle, page closed) fails that step.

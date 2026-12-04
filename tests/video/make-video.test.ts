@@ -2,7 +2,7 @@ import { describe, test, expect, mock } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { makeVideo } from '../../src/video/make-video.ts';
+import { lostBeforeAnyChange, makeVideo } from '../../src/video/make-video.ts';
 import type { MakeVideoDeps } from '../../src/video/make-video.ts';
 import { testConfig } from '../helpers/config.ts';
 
@@ -79,5 +79,35 @@ describe('makeVideo', () => {
     const r = await makeVideo(input(itemDir(goodRecording)), d);
     expect(r.ok).toBe(true);
     expect(d.writeSubtitles).not.toHaveBeenCalled();
+  });
+});
+
+describe('a recording that lost its connection', () => {
+  const lost = { ok: false, failedStep: 0, error: 'recorder: Error: evaluate: Error: Connection disconnected', timing: { trimStartMs: 0, steps: [] }, steps: [] };
+  const fine = { ok: true, videoPath: '/v/x.webm', timing: { trimStartMs: 0, steps: [] }, steps: [] };
+
+  test('on the first step it is recorded again, once', async () => {
+    let calls = 0;
+    const d = deps({ recordDemo: mock(async () => (++calls === 1 ? lost : fine)) });
+    const r = await makeVideo(input(itemDir(goodRecording)), d);
+    expect(r.ok).toBe(true);
+    expect(d.recordDemo).toHaveBeenCalledTimes(2);
+  });
+
+  test('twice in a row fails the video after the second try', async () => {
+    const d = deps({ recordDemo: mock(async () => lost) });
+    const r = await makeVideo(input(itemDir(goodRecording)), d);
+    expect(r).toMatchObject({ ok: false, failedStep: 0 });
+    expect(d.recordDemo).toHaveBeenCalledTimes(2);
+  });
+
+  test('only a connection failure before any change counts', () => {
+    expect(lostBeforeAnyChange(lost)).toBe(true);
+    expect(lostBeforeAnyChange({ ok: false, error: 'recorder: Error: timed out waiting for BC to become idle' })).toBe(true);
+    // A later step: pages and data are no longer at the start.
+    expect(lostBeforeAnyChange({ ...lost, failedStep: 3 })).toBe(false);
+    // The demo itself failed; a second try would fail the same way.
+    expect(lostBeforeAnyChange({ ok: false, failedStep: 0, error: "Field 'IBAN' was not found." })).toBe(false);
+    expect(lostBeforeAnyChange(fine)).toBe(false);
   });
 });

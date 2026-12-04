@@ -63,6 +63,49 @@ export function whereValueOf(step: RecordingStep): string | undefined {
   return undefined;
 }
 
+/**
+ * A step that answers a dialog AL code opens without a page: a Confirm, a StrMenu or a Message.
+ * The recording names it by words the dialog shows and by the caption of the button to press; the
+ * recorder finds the ids BC's engine needs when the dialog is open (see dialog.ts).
+ */
+export type DialogStep = {
+  /** Words the dialog shows: part of its question, or its title (`Confirm`). */
+  text: string;
+  /** Caption of the button to press: Yes, No, OK, Cancel. */
+  button: string;
+  /** For a StrMenu: the caption of the option to choose before the button. */
+  choose?: string;
+  /** The dialog opens only on some data; no dialog means the step is skipped. */
+  optional: boolean;
+};
+
+const text = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.trim() !== '' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined;
+const namesDialog = (step: RecordingStep): boolean => (step.target ?? []).some((t) => 'dialog' in t || 'button' in t);
+
+/** The dialog a step answers; undefined for every other step, and for a dialog step lint rejects. */
+export function dialogStepOf(step: RecordingStep): DialogStep | undefined {
+  if (!namesDialog(step) || dialogStepProblem(step)) return undefined;
+  const choose = text(step['choose']);
+  return {
+    text: text(step.target![0]!['dialog'])!,
+    button: text(step.target![1]!['button'])!,
+    ...(choose !== undefined ? { choose } : {}),
+    optional: step['optional'] === true,
+  };
+}
+
+function dialogStepProblem(step: RecordingStep): string | undefined {
+  const shape = 'a dialog step is `type: invoke` with target [{dialog: <words it shows>}, {button: <caption>}]';
+  const target = step.target ?? [];
+  if (step.type !== 'invoke' || target.length !== 2) return shape;
+  if (text(target[0]!['dialog']) === undefined || text(target[1]!['button']) === undefined) return shape;
+  if (target.some((t) => t['runtimeRef'] !== undefined || t['page'] !== undefined)) return `${shape}; it takes no page and no runtimeRef`;
+  if (step['choose'] !== undefined && text(step['choose']) === undefined) return 'choose must be the caption of the option to pick';
+  if (step['optional'] !== undefined && typeof step['optional'] !== 'boolean') return 'optional must be true or false';
+  return undefined;
+}
+
 /** A set-current-row step names its row by count (`relative`) or by a value it shows (`where`). */
 function rowStepProblem(step: RecordingStep): string | undefined {
   const record = targetRecordOf(step);
@@ -81,9 +124,26 @@ function lintSteps(steps: RecordingStep[], label: string): string[] {
   // runtimeRef that no page-shown defines; the first step uses it.
   const startRef = steps[0]?.type !== 'page-shown' ? steps[0]?.target?.[0]?.['runtimeRef'] : undefined;
   if (typeof startRef === 'string') runtimeIds.add(startRef);
+  // Modal pages (wizards, lookups) open at each step, by runtimeId, with the page's name.
+  const openModals = new Map<string, string>();
   steps.forEach((step, i) => {
     if (!KNOWN_TYPES.has(step.type)) problems.push(`${label} ${i}: unknown step type "${step.type}"`);
     if (step.type === 'page-shown' && typeof step.runtimeId === 'string') runtimeIds.add(step.runtimeId);
+    if (step.type === 'page-shown' && step['modal'] === true && typeof step.runtimeId === 'string') {
+      openModals.set(step.runtimeId, String(step.source?.page ?? 'a dialog'));
+    }
+    if (step.type === 'page-closed' && typeof step.runtimeId === 'string') openModals.delete(step.runtimeId);
+    if (step.type === 'navigate') {
+      // BC's engine refuses to navigate away from a modal page.
+      if (openModals.size > 0) {
+        problems.push(`${label} ${i}: navigate while "${[...openModals.values()].at(-1)}" is open; a modal page must be closed first (its closing step, then its page-closed)`);
+      }
+      if (typeof step.target?.[0]?.['page'] !== 'string') problems.push(`${label} ${i}: navigate needs target [{page: <page name>}]`);
+    }
+    if (namesDialog(step)) {
+      const problem = dialogStepProblem(step);
+      if (problem) problems.push(`${label} ${i}: ${problem}`);
+    }
     for (const t of step.target ?? []) {
       const ref = t['runtimeRef'];
       if (typeof ref === 'string' && !runtimeIds.has(ref)) {

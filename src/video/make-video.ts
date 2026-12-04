@@ -17,6 +17,24 @@ export type MakeVideoDeps = {
 
 const defaultDeps: MakeVideoDeps = { generateClips, recordDemo, writeSubtitles, composeVideo };
 
+/**
+ * Failures of the connection to Business Central, not of the demo: the web client's socket closed
+ * ("Connection disconnected" rejects every pending request) or the client never became idle. Seen
+ * right after the demo apps were published (item 83383: step 0 hung for 136 s, and played in 1.8 s
+ * on the next try).
+ */
+const TRANSPORT_FAILURE = /Connection (disconnected|closed)|Connection to the server was closed|Web socket connection|timed out waiting for BC to become idle/i;
+
+/**
+ * True when a recording failed on the connection before it could have changed anything: while
+ * opening the session, or on its first step. Only then is it safe to record again from the start;
+ * after a later step the pages and data are no longer what the recording expects.
+ */
+export function lostBeforeAnyChange(rec: Pick<RecordResult, 'ok' | 'failedStep' | 'error'>): boolean {
+  if (rec.ok || rec.error === undefined) return false;
+  return (rec.failedStep === undefined || rec.failedStep === 0) && TRANSPORT_FAILURE.test(rec.error);
+}
+
 /** Narrate, record and compose the demo for one item folder. Never throws. */
 export async function makeVideo(
   input: { itemDir: string; url: string; user: string; password: string; config: AppConfig },
@@ -35,12 +53,17 @@ export async function makeVideo(
     });
     const holds = new Map(clips.map((c) => [c.stepIndex, c.durationMs]));
 
-    const rec = await deps.recordDemo({
+    const record = () => deps.recordDemo({
       recording, hints, holds,
       url: input.url, user: input.user, password: input.password,
       outDir: join(input.itemDir, 'video'),
       headed: input.config.videoHeaded,
     });
+    let rec = await record();
+    if (lostBeforeAnyChange(rec)) {
+      console.log(`  Recording lost its connection to Business Central before the first step finished (${rec.error}); recording again`);
+      rec = await record();
+    }
     if (!rec.ok || !rec.videoPath) {
       const where = rec.failedStep !== undefined ? `step ${rec.failedStep}: ` : '';
       return { ok: false, failedStep: rec.failedStep, error: `recording failed at ${where}${rec.error ?? 'no video'}`, steps: rec.steps };
