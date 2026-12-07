@@ -46,6 +46,11 @@ describe("loadConfig", () => {
     expect(() => loadConfig(env)).toThrow("Invalid configuration");
   });
 
+  it("makes a continia CLI path with a folder absolute, and leaves a command name for PATH", () => {
+    expect(loadConfig({ ...validEnv, CONTINIA_CLI_PATH: ".tools/continia.exe" }).continiaCliPath).toBe(resolve(".tools/continia.exe"));
+    expect(loadConfig({ ...validEnv, CONTINIA_CLI_PATH: "continia" }).continiaCliPath).toBe("continia");
+  });
+
   it("applies default values when optional vars are absent", () => {
     const config = loadConfig(validEnv);
 

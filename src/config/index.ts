@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { AppConfig, StageConfig, StageName } from "../types/index.ts";
 import { loadProfiles } from "../products/profile.ts";
@@ -50,6 +50,15 @@ const envSchema = z.object({
   CLAUDE_MODEL: z.string().default("claude-sonnet-4-6"),
   CLAUDE_EFFORT: effortSchema.optional(),
 });
+
+/**
+ * The continia CLI as it can be started from any folder. A path with a folder in it
+ * (`.tools/continia.exe`) is made absolute: some commands run with the product repo as their
+ * working folder, where a relative path points at nothing. A bare command name is left for PATH.
+ */
+export function cliPath(value: string): string {
+  return /[\\/]/.test(value) ? resolve(value) : value;
+}
 
 /** Per-stage defaults; every value can be overridden with STAGE_<NAME>_<SETTING>. */
 const STAGE_DEFAULTS: Record<StageName, { maxTurns: number; timeoutMinutes: number }> = {
@@ -144,7 +153,7 @@ export function loadConfig(
     ),
     continiaApiToken: parsed.CONTINIA_API_TOKEN,
     continiaAuthMethod: parsed.CONTINIA_AUTH_METHOD ?? (parsed.CONTINIA_API_TOKEN ? "api-token" : "azure-ad"),
-    continiaCliPath: parsed.CONTINIA_CLI_PATH,
+    continiaCliPath: cliPath(parsed.CONTINIA_CLI_PATH),
     ...(parsed.CONTROL_PORT !== undefined ? { controlPort: parsed.CONTROL_PORT } : {}),
     envProfileId: parsed.CONTINIA_ENV_PROFILE_ID,
     envLocalization: parsed.CONTINIA_ENV_LOCALIZATION,
