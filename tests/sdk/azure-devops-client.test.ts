@@ -9,6 +9,7 @@ import {
   queryTaggedWorkItems,
   areaPathClause,
   itemMode,
+  videoLanguages,
   getWorkItem,
   getWorkItemsBatch,
   getWorkItemComments,
@@ -35,6 +36,7 @@ function mockConfig(): AppConfig {
     areaPath: '',
     createScriptTag: 'create script',
     createVideoTag: 'create video',
+    videoLanguageTagPrefix: 'video ',
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
@@ -61,6 +63,7 @@ function mockConfig(): AppConfig {
       validate: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
       deploy: { model: 'claude-sonnet-4-6', maxTurns: 80, timeoutMinutes: 45 },
       recording: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
+      localize: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
     },
   };
 }
@@ -810,5 +813,25 @@ describe('getBranchHead', () => {
   test('a branch that is not there says so', async () => {
     setMockFetch({ value: [] });
     await expect(getBranchHead(mockConfig(), 'Continia Banking', 'main')).rejects.toThrow('branch main not found in Continia Banking');
+  });
+});
+
+describe('videoLanguages', () => {
+  const item = (tags: string) => ({ id: 1, rev: 1, url: 'u', fields: { 'System.Tags': tags } });
+
+  test('one tag per further language, the prefix then a language tag', () => {
+    expect(videoLanguages(mockConfig(), item('create video; video da-DK'))).toEqual(['da-DK']);
+    expect(videoLanguages(mockConfig(), item('Video DA-dk; create video; video de-DE; video da-DK'))).toEqual(['da-DK', 'de-DE']);
+  });
+
+  test('no language tag, the language recordings are written in, and other tags give none', () => {
+    expect(videoLanguages(mockConfig(), item('create video'))).toEqual([]);
+    expect(videoLanguages(mockConfig(), item('create video; video en-US'))).toEqual([]);
+    expect(videoLanguages(mockConfig(), item('video; video later; videos da-DK; video danish'))).toEqual([]);
+    expect(videoLanguages(mockConfig(), { id: 1, rev: 1, url: 'u', fields: {} })).toEqual([]);
+  });
+
+  test('the prefix is configurable', () => {
+    expect(videoLanguages({ ...mockConfig(), videoLanguageTagPrefix: 'video-' }, item('create-video; video-da-DK'))).toEqual(['da-DK']);
   });
 });

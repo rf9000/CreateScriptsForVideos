@@ -9,6 +9,9 @@ import type { PlayResult } from './bc-session.ts';
 import { pickRowByValue, rowValueOf } from './row-pick.ts';
 import { answerDialog, formsText, readForms } from './dialog.ts';
 import { dialogStepOf, prepareRecording } from './recording.ts';
+import { shownNumber } from './formats.ts';
+import { setRegion } from './region.ts';
+import { SOURCE_LANGUAGE } from './translations.ts';
 import type { Recording, RecordingStep, StagingHints } from './recording.ts';
 
 /**
@@ -60,6 +63,11 @@ export type RecordOptions = {
   password: string;
   outDir: string;
   headed: boolean;
+  /**
+   * The language the recording was put in (see localize.ts), when it is not the one it was written
+   * in: the user's region is set to it off camera, and shown values are read by it.
+   */
+  language?: string;
 };
 
 export type RecordResult = {
@@ -96,14 +104,18 @@ export function sliceFor(rec: Recording, index: number): Recording {
 
 /** Run cosmetic staging; a failure is noted on the step and swallowed. */
 /** "50" vs "50.00", "Fixed Amount" vs "fixed amount": the same value as BC shows it. */
-export function sameValue(shown: string, typed: unknown): boolean {
+export function sameValue(shown: string, typed: unknown, language: string = SOURCE_LANGUAGE): boolean {
   const a = shown.trim().toLowerCase();
   const b = String(typed ?? '').trim().toLowerCase();
   if (a === b) return true;
+  // A date: the same day, month and year, whatever sign the region puts between them.
+  const date = (s: string) => (/^\d{1,4}([./-])\d{1,2}\1\d{1,4}$/.test(s) ? s.split(/[./-]/).map(Number).join(' ') : undefined);
+  if (date(a) !== undefined && date(b) !== undefined) return date(a) === date(b);
   // "021000021" is a code, not a number: read as one, a dropped first digit would compare equal.
   const code = (s: string) => /^-?0\d/.test(s);
   if (code(a) || code(b)) return false;
-  const num = (s: string) => Number(s.replace(/[\s,]/g, ''));
+  // Numbers are read the way the region of the client writes them: "1.234,56" for da-DK.
+  const num = (s: string) => shownNumber(s, language);
   return a !== '' && b !== '' && !Number.isNaN(num(a)) && num(a) === num(b);
 }
 
@@ -251,12 +263,16 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
   let error: string | undefined;
   let videoPath: string | undefined;
   const prepare = prepareRecording(opts.recording);
+  const language = opts.language ?? SOURCE_LANGUAGE;
   const prepareLog: PrepareLog | undefined = prepare ? { steps: prepare.steps.length, played: 0, ms: 0 } : undefined;
   try {
     const profile = typeof opts.recording.start?.['profile'] === 'string' ? (opts.recording.start['profile'] as string) : undefined;
     const { context, page, videoStartedAt } = await openSession(browser, {
       url: opts.url, profile, pageId: startPageId(opts.recording), user: opts.user, password: opts.password, videoDir: opts.outDir,
       prepare: prepare && prepareLog ? (authPage) => playPrepare(authPage, prepare, prepareLog) : undefined,
+      beforeStart: language !== SOURCE_LANGUAGE
+        ? async (authPage) => console.log(`  ${language}: ${(await setRegion(authPage, language)).note}`)
+        : undefined,
     });
     const videoStart = videoStartedAt;
     await injectCursor(page);
@@ -359,7 +375,7 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           await typedTarget.evaluate((el) => (el as HTMLElement).blur()).catch(() => {});
           await awaitFrame(page).catch(() => {});
           const shown = await typedTarget.inputValue().catch(() => undefined);
-          committedByTyping = shown !== undefined && sameValue(shown, step.value);
+          committedByTyping = shown !== undefined && sameValue(shown, step.value, language);
           entry.staging.push(committedByTyping ? 'typed and committed' : `typed, but the field shows "${shown ?? '?'}"; engine plays the step`);
         }
         if (rowValue !== undefined) {
@@ -399,11 +415,15 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           if (after && step.type === 'input') {
             // A dropdown (enum field) shows its selected option; innerText would list every option.
             entry.valueAfter = await after
-              .evaluate((el) => (el instanceof HTMLSelectElement ? el.options[el.selectedIndex]?.text ?? '' : undefined))
+              .evaluate((el) => {
+                // The target of an option field is its container; the dropdown is inside it.
+                const select = el instanceof HTMLSelectElement ? el : el.querySelector('select');
+                return select ? select.options[select.selectedIndex]?.text ?? '' : undefined;
+              })
               .then((selected) => selected ?? after.inputValue())
               .catch(() => after.innerText())
               .catch(() => undefined);
-            if (entry.valueAfter !== undefined) entry.valueMismatch = !sameValue(entry.valueAfter, step.value);
+            if (entry.valueAfter !== undefined) entry.valueMismatch = !sameValue(entry.valueAfter, step.value, language);
           }
         }
         entry.phaseMs = { staging: tPlay - tStaging, play: tAfter - tPlay, after: Date.now() - tAfter };

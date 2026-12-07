@@ -13,6 +13,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     areaPath: '',
     createScriptTag: 'create script',
     createVideoTag: 'create video',
+    videoLanguageTagPrefix: 'video ',
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
@@ -39,6 +40,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       validate: { model: 'val-model', maxTurns: 60, timeoutMinutes: 30 },
       deploy: { model: 'dep-model', maxTurns: 80, timeoutMinutes: 45 },
       recording: { model: 'dep-model', maxTurns: 60, timeoutMinutes: 30 },
+      localize: { model: 'dep-model', maxTurns: 60, timeoutMinutes: 30 },
     },
     ...overrides,
   };

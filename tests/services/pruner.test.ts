@@ -13,6 +13,7 @@ function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     pollIntervalMinutes: 5,
     dryRun: false, areaPath: '', createScriptTag: 'create script',
     createVideoTag: 'create video',
+    videoLanguageTagPrefix: 'video ',
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
@@ -34,6 +35,7 @@ function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       validate: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
       deploy: { model: 'claude-sonnet-4-6', maxTurns: 80, timeoutMinutes: 45 },
       recording: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
+      localize: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
     },
     ...overrides,
   };

@@ -1,0 +1,14 @@
+{
+  "voice": "nova",
+  "speed": 0.95,
+  "abbreviations": [
+    ["(?<![\\p{L}\\p{N}])(\\p{L}*)nr\\.", "$1nummer"],
+    ["(?<![\\p{L}\\p{N}])afd\\.", "afdeling"],
+    ["(?<![\\p{L}\\p{N}])maks\\.", "maksimum"],
+    ["(?<![\\p{L}\\p{N}])inkl\\.", "inklusive"],
+    ["(?<![\\p{L}\\p{N}])ekskl\\.", "eksklusive"],
+    ["(?<![\\p{L}\\p{N}])evt\\.", "eventuelt"],
+    ["(?<![\\p{L}\\p{N}])bogf\\.", "bogføring"],
+    ["\\(RV\\)", "i regnskabsvaluta"]
+  ]
+}

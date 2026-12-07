@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { AppConfig, StageConfig, StageName } from "../types/index.ts";
 import { loadProfiles } from "../products/profile.ts";
@@ -15,6 +15,7 @@ const envSchema = z.object({
   AZURE_DEVOPS_AREA_PATH: z.string().default(""),
   CREATE_SCRIPT_TAG: z.string().default("create script"),
   CREATE_VIDEO_TAG: z.string().default("create video"),
+  VIDEO_LANGUAGE_TAG_PREFIX: z.string().min(1).default("video "),
   OPENAI_API_KEY: z.string().default(""),
   VIDEO_LOCALE: z.string().default("en-US"),
   VIDEO_HEADED: z.enum(["true", "false"]).default("false"),
@@ -51,12 +52,22 @@ const envSchema = z.object({
   CLAUDE_EFFORT: effortSchema.optional(),
 });
 
+/**
+ * The continia CLI as it can be started from any folder. A path with a folder in it
+ * (`.tools/continia.exe`) is made absolute: some commands run with the product repo as their
+ * working folder, where a relative path points at nothing. A bare command name is left for PATH.
+ */
+export function cliPath(value: string): string {
+  return /[\\/]/.test(value) ? resolve(value) : value;
+}
+
 /** Per-stage defaults; every value can be overridden with STAGE_<NAME>_<SETTING>. */
 const STAGE_DEFAULTS: Record<StageName, { maxTurns: number; timeoutMinutes: number }> = {
   generate: { maxTurns: 150, timeoutMinutes: 60 },
   validate: { maxTurns: 60, timeoutMinutes: 30 },
   deploy: { maxTurns: 80, timeoutMinutes: 45 },
   recording: { maxTurns: 60, timeoutMinutes: 30 },
+  localize: { maxTurns: 40, timeoutMinutes: 20 },
 };
 
 function loadStageConfig(
@@ -133,6 +144,7 @@ export function loadConfig(
     areaPath: parsed.AZURE_DEVOPS_AREA_PATH,
     createScriptTag: parsed.CREATE_SCRIPT_TAG,
     createVideoTag: parsed.CREATE_VIDEO_TAG,
+    videoLanguageTagPrefix: parsed.VIDEO_LANGUAGE_TAG_PREFIX,
     openaiApiKey: parsed.OPENAI_API_KEY,
     videoLocale: parsed.VIDEO_LOCALE,
     videoHeaded: parsed.VIDEO_HEADED === "true",
@@ -143,7 +155,7 @@ export function loadConfig(
     ),
     continiaApiToken: parsed.CONTINIA_API_TOKEN,
     continiaAuthMethod: parsed.CONTINIA_AUTH_METHOD ?? (parsed.CONTINIA_API_TOKEN ? "api-token" : "azure-ad"),
-    continiaCliPath: parsed.CONTINIA_CLI_PATH,
+    continiaCliPath: cliPath(parsed.CONTINIA_CLI_PATH),
     ...(parsed.CONTROL_PORT !== undefined ? { controlPort: parsed.CONTROL_PORT } : {}),
     envProfileId: parsed.CONTINIA_ENV_PROFILE_ID,
     envLocalization: parsed.CONTINIA_ENV_LOCALIZATION,
@@ -164,6 +176,7 @@ export function loadConfig(
       validate: stage("validate"),
       deploy: stage("deploy"),
       recording: stage("recording"),
+      localize: stage("localize"),
     },
   };
 }

@@ -1,0 +1,35 @@
+name: Spike - navigate back to the start page
+description: Open a second page with navigate, then navigate to the start page, which is still open underneath.
+start:
+  profile: BUSINESS MANAGER
+  pageId: 371
+steps:
+  - type: navigate
+    target:
+      - page: Payment Terms
+    description: Navigate to <caption>Payment Terms</caption>
+  - type: page-shown
+    source:
+      page: Payment Terms
+    modal: false
+    runtimeId: p2
+    description: Page <caption>Payment Terms</caption> was shown.
+  - type: navigate
+    target:
+      - page: Bank Account List
+    description: Navigate to <caption>Bank Accounts</caption>
+  - type: page-shown
+    source:
+      page: Bank Account List
+    modal: false
+    runtimeId: p3
+    description: Page <caption>Bank Accounts</caption> was shown.
+  - type: validate
+    target:
+      - page: Bank Account List
+        runtimeRef: p3
+      - repeater: Control1
+      - field: Name
+    operation: "<>"
+    value: zzz
+    description: Validate <caption>Name</caption>

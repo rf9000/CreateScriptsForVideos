@@ -1,0 +1,8 @@
+steps:
+  "0": Vælg Ny for at oprette en bankkonto.
+  "2": Angiv et nummer til kontoen.
+  "3": Giv kontoen et navn.
+  "5": Vælg Beløb som matchtolerancetype.
+  "6": Angiv matchtoleranceværdien.
+  "7": Vælg Slet for at fjerne kontoen igen.
+  "8": Bekræft med Ja.

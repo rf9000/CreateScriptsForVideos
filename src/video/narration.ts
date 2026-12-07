@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { execFileSync } from 'child_process';
 import { createRequire } from 'module';
@@ -21,8 +21,46 @@ const VOICES: Record<string, { voice: Voice; speed: number }> = {
   'sv-SE': { voice: 'nova', speed: 0.95 },
 };
 
-export function voiceForLocale(locale: string): { voice: Voice; speed: number } {
-  return VOICES[locale] ?? { voice: 'nova', speed: 1.0 };
+/** Where the per-language narration files live (config/video-locales/<tag>.json). */
+export const VIDEO_LOCALES_DIR = join(import.meta.dir, '..', '..', 'config', 'video-locales');
+
+/** What a language's file gives the narration: voice, speed, and written form -> spoken form. */
+export type VideoLocale = { voice?: string; speed?: number; abbreviations: [RegExp, string][] };
+
+const localeCache = new Map<string, VideoLocale | undefined>();
+
+/** The language's file, read once; undefined when the language has none. A file that cannot be read is an error. */
+export function loadVideoLocale(locale: string, dir: string = VIDEO_LOCALES_DIR): VideoLocale | undefined {
+  const key = `${dir}\u0000${locale}`;
+  if (localeCache.has(key)) return localeCache.get(key);
+  const path = join(dir, `${locale}.json`);
+  let loaded: VideoLocale | undefined;
+  // A language tag only: the name becomes a file name.
+  if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(locale) && existsSync(path)) {
+    try {
+      const raw = JSON.parse(readFileSync(path, 'utf-8')) as { voice?: unknown; speed?: unknown; abbreviations?: unknown };
+      const pairs = Array.isArray(raw.abbreviations) ? (raw.abbreviations as unknown[]) : [];
+      loaded = {
+        ...(typeof raw.voice === 'string' ? { voice: raw.voice } : {}),
+        ...(typeof raw.speed === 'number' ? { speed: raw.speed } : {}),
+        abbreviations: pairs.map((pair) => {
+          const [pattern, spoken] = pair as [string, string];
+          if (typeof pattern !== 'string' || typeof spoken !== 'string') throw new Error('an abbreviation is [pattern, spoken]');
+          return [new RegExp(pattern, 'giu'), spoken] as [RegExp, string];
+        }),
+      };
+    } catch (err) {
+      throw new Error(`${path}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  localeCache.set(key, loaded);
+  return loaded;
+}
+
+export function voiceForLocale(locale: string, dir: string = VIDEO_LOCALES_DIR): { voice: Voice; speed: number } {
+  const fallback = VOICES[locale] ?? { voice: 'nova', speed: 1.0 };
+  const own = loadVideoLocale(locale, dir);
+  return { voice: (own?.voice as Voice | undefined) ?? fallback.voice, speed: own?.speed ?? fallback.speed };
 }
 
 export function ffmpegPath(): string {
@@ -53,9 +91,15 @@ const BC_ABBREVIATIONS: [RegExp, string][] = [
   [/\bId\b/g, 'I.D.'],
 ];
 
-export function expandAbbreviations(text: string): string {
+/**
+ * The text as it is spoken. Abbreviations belong to a language: the English table is for English
+ * narration only (it would turn the Danish word `No.` wrong), every other language has its own in
+ * its file, or none.
+ */
+export function expandAbbreviations(text: string, locale = 'en-US', dir: string = VIDEO_LOCALES_DIR): string {
+  const table = locale.toLowerCase().startsWith('en') ? BC_ABBREVIATIONS : loadVideoLocale(locale, dir)?.abbreviations ?? [];
   let result = text;
-  for (const [pattern, replacement] of BC_ABBREVIATIONS) {
+  for (const [pattern, replacement] of table) {
     result = result.replace(pattern, replacement);
   }
   return result;
@@ -113,7 +157,7 @@ export async function generateClips(
     const batch = await Promise.all(
       entries.slice(i, i + 3).map(async ({ stepIndex, text }) => {
         const audioPath = join(dir, `step-${stepIndex}.mp3`);
-        writeFileSync(audioPath, await tts(expandAbbreviations(text), voice, speed));
+        writeFileSync(audioPath, await tts(expandAbbreviations(text, opts.locale), voice, speed));
         return { stepIndex, audioPath, durationMs: await probe(audioPath), text };
       }),
     );

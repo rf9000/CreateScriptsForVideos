@@ -17,6 +17,7 @@ function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     areaPath: '',
     createScriptTag: 'create script',
     createVideoTag: 'create video',
+    videoLanguageTagPrefix: 'video ',
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,
@@ -43,6 +44,7 @@ function mockConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       validate: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
       deploy: { model: 'claude-sonnet-4-6', maxTurns: 80, timeoutMinutes: 45 },
       recording: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
+      localize: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
     },
     ...overrides,
   };
@@ -1001,5 +1003,75 @@ describe('processItem — pull request source', () => {
     const onMain = makeDeps({ trackJob: track(mainSeen) });
     await processItem(mockConfig(), mockWorkItem({ relations }), onMain);
     expect(mainSeen[0]).not.toHaveProperty('sourceRef');
+  });
+});
+
+describe('processItem — the video in further languages', () => {
+  const item = (tags: string) => mockWorkItem({ fields: { ...mockWorkItem().fields, 'System.Tags': tags } });
+  const english: ScriptResult = { ...successResult, video: { ok: true, path: '/out/42/demo.mp4' }, stages: [] };
+  const danish: ScriptResult = {
+    status: 'success', costUsd: 0.25, stages: [],
+    env: { id: 'env-dk', name: 'Demo da-DK', url: 'https://dk.example.com', username: 'admin', password: 'pw-dk' },
+    video: { ok: true, path: '/out/42/da-DK/demo.mp4', notes: ['"Setup" is shown in English.'] },
+  };
+  const runs = (first: ScriptResult, second: ScriptResult) =>
+    mock(async (_c: AppConfig, _ctx: unknown, options: { variant?: { language: string } }) => (options.variant ? second : { ...first }));
+
+  test('a language tag gives a second run and a second video, both in one comment', async () => {
+    const deps = makeDeps({ runPipeline: runs(english, danish) });
+    const outcome = await processItem(mockConfig(), item('create video; video da-DK'), deps);
+
+    const calls = (deps.runPipeline as ReturnType<typeof mock>).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]![2]).toMatchObject({ mode: 'video', languages: ['da-DK'] });
+    expect(calls[0]![2].variant).toBeUndefined();
+    expect(calls[1]![2]).toMatchObject({ mode: 'video', variant: { language: 'da-DK' } });
+    const uploads = (deps.uploadAttachment as ReturnType<typeof mock>).mock.calls.map((c) => c[1]);
+    expect(uploads).toEqual(['recording-script-42.md', 'demo-video-42.mp4', 'demo-video-42-da-DK.mp4']);
+    const html = (deps.addComment as ReturnType<typeof mock>).mock.calls[0]![2] as string;
+    expect(html).toContain('demo-video-42.mp4');
+    expect(html).toContain('demo-video-42-da-DK.mp4');
+    expect(html).toContain('https://dk.example.com');
+    expect(html).toContain('pw-dk');
+    expect(html).toContain('Notes on the da-DK video:');
+    expect(outcome).toMatchObject({ processed: true, costUsd: 0.75 });
+    // The language tag is not the queue: only the video tag is removed.
+    expect((deps.removeTag as ReturnType<typeof mock>).mock.calls.map((c) => c[2])).toEqual(['create video']);
+  });
+
+  test('a language that fails costs its video, not the item', async () => {
+    const failed: ScriptResult = { status: 'failed', errorMessage: 'environment setup failed: timeout', costUsd: 0.1 };
+    const deps = makeDeps({ runPipeline: runs(english, failed) });
+    const outcome = await processItem(mockConfig(), item('create video; video da-DK'), deps);
+    expect(outcome.processed).toBe(true);
+    const html = (deps.addComment as ReturnType<typeof mock>).mock.calls[0]![2] as string;
+    expect(html).toContain('demo-video-42.mp4');
+    expect(html).toContain('<strong>No da-DK video was attached:</strong> environment setup failed: timeout');
+  });
+
+  test('when the first video failed, no other language is recorded', async () => {
+    const noVideo: ScriptResult = { ...successResult, video: { ok: false, error: 'recording failed at step 4' } };
+    const deps = makeDeps({ runPipeline: runs(noVideo, danish) });
+    await processItem(mockConfig(), item('create video; video da-DK'), deps);
+    expect(deps.runPipeline).toHaveBeenCalledTimes(1);
+    const html = (deps.addComment as ReturnType<typeof mock>).mock.calls[0]![2] as string;
+    expect(html).toContain('<strong>No da-DK video was attached:</strong> not recorded: the first video failed');
+  });
+
+  test('a language the product has no localization for stops the item before anything is spent', async () => {
+    const deps = makeDeps({ runPipeline: runs(english, danish) });
+    const outcome = await processItem(mockConfig(), item('create video; video fi-FI'), deps);
+    expect(deps.runPipeline).not.toHaveBeenCalled();
+    expect(outcome.processed).toBe(false);
+    expect(outcome.error).toContain('no video can be made in fi-FI');
+    expect((deps.addComment as ReturnType<typeof mock>).mock.calls[0]![2]).toContain('fi-FI');
+    expect(deps.removeTag).toHaveBeenCalledWith(expect.anything(), 42, 'create video');
+  });
+
+  test('a language tag without the video tag asks for nothing', async () => {
+    const deps = makeDeps({ runPipeline: runs(successResult, danish) });
+    await processItem(mockConfig(), item('create script; video da-DK'), deps);
+    expect(deps.runPipeline).toHaveBeenCalledTimes(1);
+    expect((deps.runPipeline as ReturnType<typeof mock>).mock.calls[0]![2].languages).toBeUndefined();
   });
 });

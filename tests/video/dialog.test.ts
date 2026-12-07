@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { engineSteps, formsText, topDialog } from '../../src/video/dialog.ts';
+import { engineSteps, findButton, formsText, httpConsentOf, showsSourceLanguage, topDialog } from '../../src/video/dialog.ts';
 import type { FormFacts } from '../../src/video/dialog.ts';
 import { dialogStepOf, lintRecording } from '../../src/video/recording.ts';
 import type { Recording, RecordingStep } from '../../src/video/recording.ts';
@@ -108,6 +108,88 @@ describe('topDialog and formsText', () => {
     const text = formsText([page, confirm]);
     expect(text).toContain('0: Sales Order "Sales Order - 101005"');
     expect(text).toContain('1: (dialog, automationId c1) [modal]');
-    expect(text).toContain('buttons: Yes, No');
+    expect(text).toContain('buttons: Yes (yes-id), No (no-id)');
+  });
+});
+
+describe('the platform question about outside services', () => {
+  const buttons = [
+    { designName: null, automationId: 'ok', caption: 'OK', role: 'Ok' },
+    { designName: null, automationId: 'cancel', caption: 'Annuller', role: 'Cancel' },
+  ];
+  const consent: FormFacts = {
+    designName: null, automationId: 'd1', caption: 'Vælg', modal: true, kind: 'dialog',
+    text: "Vælg | Oplysninger | Udvidelsen 'Continia Banking by Continia Software' foretager en anmodning om en ekstern tjeneste. Vil du tillade denne anmodning? | Tillad altid | Tillad én gang | Bloker altid | Blokér én gang",
+    buttons,
+    optionField: { designName: 'AL:STRMENU', automationId: 'opt', caption: null },
+    options: ['Tillad altid', 'Tillad én gang', 'Bloker altid', 'Blokér én gang'],
+  };
+
+  test('is known by its shape, in any language', () => {
+    expect(httpConsentOf([page, consent])).toBe(consent);
+    const english = { ...consent, text: "Choose | The extension 'Continia Banking by Continia Software' is making a request to an external service. Do you want to allow this request? | Allow Always | Allow Once | Block Always | Block Once", options: ['Allow Always', 'Allow Once', 'Block Always', 'Block Once'] };
+    expect(httpConsentOf([english])).toBe(english);
+  });
+
+  test('an option list the demo itself opens is not taken for it', () => {
+    // Another number of options, no extension named the platform's way, or not on top.
+    expect(httpConsentOf([{ ...consent, options: ['Ship', 'Invoice', 'Ship and Invoice'] }])).toBeUndefined();
+    expect(httpConsentOf([{ ...consent, text: 'Vælg | Hvad vil du bogføre? | A | B | C | D' }])).toBeUndefined();
+    expect(httpConsentOf([consent, page])).toBeUndefined();
+    expect(httpConsentOf([{ ...consent, buttons: [buttons[0]!] }])).toBeUndefined();
+    expect(httpConsentOf([menu])).toBeUndefined();
+    expect(httpConsentOf([])).toBeUndefined();
+  });
+
+  test('is answered with its first option and OK', () => {
+    const built = engineSteps({ text: '', button: 'OK', choose: consent.options![0]!, optional: false }, consent, false);
+    expect('slices' in built && built.slices.map((s) => s[0]!.type)).toEqual(['input', 'invoke']);
+    expect('slices' in built && built.slices[0]![0]!.value).toBe('Tillad altid');
+    expect('slices' in built && built.slices[1]![0]!.target![1]).toMatchObject({ automationId: 'ok' });
+  });
+});
+
+describe('a dialog on a client in another language', () => {
+  const danish: FormFacts = {
+    designName: null, automationId: 'c1', caption: 'Bekræft', modal: true, kind: 'dialog',
+    text: 'Bekræft | Slet 01121212 ∙ Møbelhuset?',
+    buttons: [
+      { designName: null, automationId: 'yes-id', caption: 'Ja', role: 'Yes' },
+      { designName: null, automationId: 'no-id', caption: 'Nej', role: 'No' },
+    ],
+  };
+  const step = { text: 'delete', button: 'No', optional: false };
+
+  test('the button is found by its role when no caption matches', () => {
+    expect(findButton(danish.buttons, 'Yes')?.caption).toBe('Ja');
+    expect(findButton(danish.buttons, ' no ')?.automationId).toBe('no-id');
+    expect(findButton(danish.buttons, 'OK')).toBeUndefined();
+    expect(findButton([{ designName: null, automationId: 'x', caption: 'Annuller', role: 'LookupCancel' }], 'Cancel')?.automationId).toBe('x');
+  });
+
+  test('a caption that matches wins over a role', () => {
+    const buttons = [
+      { designName: null, automationId: 'a', caption: 'Ja', role: 'Ok' },
+      { designName: null, automationId: 'b', caption: 'OK', role: null },
+    ];
+    expect(findButton(buttons, 'OK')?.automationId).toBe('b');
+  });
+
+  test('the words are compared only when the client shows the language of the recording', () => {
+    expect(engineSteps(step, danish)).toEqual({ error: expect.stringContaining('the recording expects it to show "delete"') });
+    const built = engineSteps(step, danish, false);
+    expect('slices' in built && built.slices[0]![0]!.target![1]).toEqual({ action: null, automationId: 'no-id', caption: 'Nej' });
+  });
+
+  test('a button that is not there is reported with the roles', () => {
+    expect(engineSteps({ ...step, button: 'OK' }, danish, false)).toEqual({ error: expect.stringContaining('its buttons: Ja (Yes), Nej (No)') });
+  });
+
+  test('which client languages count as the language of the recording', () => {
+    expect(showsSourceLanguage('en-US')).toBe(true);
+    expect(showsSourceLanguage('en-GB')).toBe(true);
+    expect(showsSourceLanguage(undefined)).toBe(true);
+    expect(showsSourceLanguage('')).toBe(true);
+    expect(showsSourceLanguage('da-DK')).toBe(false);
   });
 });

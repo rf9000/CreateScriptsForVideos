@@ -49,6 +49,11 @@ const profileSchema = z.strictObject({
   mainAppId: guid,
   localizationAppPattern: z.string().regex(/\{cc\}/i, 'must contain {cc} or {CC}'),
   fallbackLocalization: text.optional(),
+  /**
+   * Video language -> the localization its video is recorded on (`"da-DK": "dk"`). A language
+   * that is not listed is recorded on the localization the configuration names.
+   */
+  languages: z.record(text, text).optional(),
   dataAppIdentity: identitySchema.optional(),
   demoAppSubPaths: z.array(text).default([]),
   requires: z.array(z.array(text).min(1)).default([]),
@@ -74,6 +79,13 @@ export type ProductProfile = z.infer<typeof profileSchema> & {
   /** Absolute path of the clone; set by the loader, not in the JSON. */
   repoPath: string;
 };
+
+/** The localization a video in `language` is recorded on: the product's own for that language, else `fallback`. */
+export function localizationFor(product: Pick<ProductProfile, 'languages'>, language: string, fallback: string): string {
+  const wanted = language.toLowerCase();
+  const hit = Object.entries(product.languages ?? {}).find(([tag]) => tag.toLowerCase() === wanted);
+  return hit ? hit[1] : fallback;
+}
 
 export interface ProfileIo {
   list: (dir: string) => string[];

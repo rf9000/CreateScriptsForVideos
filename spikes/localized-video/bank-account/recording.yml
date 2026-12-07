@@ -1,0 +1,68 @@
+name: Spike - bank account on a localized client
+description: Create a bank account on Microsoft pages, check it, delete it and
+  answer the question. Written in English names and captions only.
+start:
+  profile: BUSINESS MANAGER
+  pageId: 371
+steps:
+  - type: invoke
+    target:
+      - page: Bank Account List
+      - action: Control_New
+    invokeType: New
+    description: Invoke <operation>Create new</operation> on <caption>New</caption>
+  - type: page-shown
+    source:
+      page: Bank Account Card
+    modal: false
+    runtimeId: p2
+    description: Page <caption>Bank Account Card</caption> was shown.
+  - type: input
+    target:
+      - page: Bank Account Card
+        runtimeRef: p2
+      - field: No.
+    value: SPIKE-19
+    description: Input <value>SPIKE-19</value> into <caption>No.</caption>
+  - type: input
+    target:
+      - page: Bank Account Card
+        runtimeRef: p2
+      - field: Name
+    value: Spike Bank
+    description: Input <value>Spike Bank</value> into <caption>Name</caption>
+  - type: validate
+    target:
+      - page: Bank Account Card
+        runtimeRef: p2
+      - field: Name
+    operation: =
+    value: Spike Bank
+    description: Validate <caption>Name</caption> <operation>is</operation>
+      <value>Spike Bank</value>
+  - type: input
+    target:
+      - page: Bank Account Card
+        runtimeRef: p2
+      - field: Match Tolerance Type
+    value: Amount
+    description: Input <value>Amount</value> into <caption>Match Tolerance Type</caption>
+  - type: input
+    target:
+      - page: Bank Account Card
+        runtimeRef: p2
+      - field: Match Tolerance Value
+    value: "1234.56"
+    description: Input <value>1234.56</value> into <caption>Match Tolerance Value</caption>
+  - type: invoke
+    target:
+      - page: Bank Account Card
+        runtimeRef: p2
+      - action: Control_Delete
+    invokeType: Delete
+    description: Invoke <operation>Delete</operation> on <caption>Delete</caption>
+  - type: invoke
+    target:
+      - dialog: delete
+      - button: Yes
+    description: Answer <caption>Yes</caption>

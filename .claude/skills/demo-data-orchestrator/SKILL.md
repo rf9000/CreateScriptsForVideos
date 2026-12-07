@@ -49,9 +49,12 @@ Follow `references/data-research-strategy.md`. In outline:
    field references, and Given-When-Then test methods map onto demo setup, action, and result.
 6. Topologically sort the tables so dependencies are created first.
 7. Read `references/demo-company.md` before you design the story. The demo company is CRONUS
-   International Ltd. with local currency `GBP`, not an empty or Danish company. Anything the
-   screen shows because of a company-wide value must follow from the value in that file, or from a
-   value the PTE sets and `VerifyDemoData()` checks.
+   International Ltd. with local currency `GBP`, not an empty company and not the company of the
+   feature's home market. Anything the screen shows because of a company-wide value must follow
+   from the value in that file, or from a value the PTE sets and `VerifyDemoData()` checks.
+   When the brief has the section "The same demo is recorded on other localizations", the same PTE
+   and the same steps also run in other demo companies. The file then describes the first company
+   only: follow that section and the file's part "More than one demo company".
 8. Design the initial data state for visual contrast: the first action must produce a visible
    change, toggles start in the opposite state, resets start customized.
 9. Log the data map (tables, classifications, creation order, chosen initial state and the demo

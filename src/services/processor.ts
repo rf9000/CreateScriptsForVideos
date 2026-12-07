@@ -248,6 +248,26 @@ function buildFailureComment(result: ScriptResult, extra: string[] = []): string
   return lines.join('\n');
 }
 
+function envList(env: NonNullable<ScriptResult['env']>): string {
+  return [
+    '<ul>',
+    `<li><strong>Environment:</strong> ${escapeHtml(env.name)} (${escapeHtml(env.id)})</li>`,
+    `<li><strong>URL:</strong> <a href="${escapeHtml(env.url)}">${escapeHtml(env.url)}</a></li>`,
+    `<li><strong>Username:</strong> ${escapeHtml(env.username)}</li>`,
+    `<li><strong>Password:</strong> ${escapeHtml(env.password)}</li>`,
+    '</ul>',
+  ].join('\n');
+}
+
+/** Why the product cannot give a video in one of the languages asked for, or undefined when it can in all. */
+export function languageProblem(product: ProductProfile, languages: string[]): string | undefined {
+  const known = Object.keys(product.languages ?? {}).map((tag) => tag.toLowerCase());
+  const unknown = languages.filter((language) => !known.includes(language.toLowerCase()));
+  if (unknown.length === 0) return undefined;
+  const offered = Object.keys(product.languages ?? {}).join(', ') || 'none';
+  return `no video can be made in ${unknown.join(', ')}: ${product.name} names no localization for it (languages it has: ${offered}). Remove the language tag or use one of these, then re-add the tag.`;
+}
+
 /** What a run left behind for the ledger, filled in as it goes. */
 interface RunTrack {
   /**
@@ -421,13 +441,51 @@ async function runItem(
       ...(selection.source ? { source: selection.source } : {}),
     };
 
+    // A language the product has no localization for is a finished attempt, found before anything is spent.
+    const languages = mode === 'video' ? options.languages ?? sdk.videoLanguages(config, item) : [];
+    const noLanguage = languageProblem(product!, languages);
+    if (noLanguage) {
+      track.attempted = true;
+      log(`  Item #${item.id}: ${noLanguage}`);
+      if (!config.dryRun) {
+        await deps.addComment(config, item.id, buildFailureComment({ status: 'failed', errorMessage: noLanguage }));
+      }
+      return { itemId: item.id, processed: false, error: noLanguage };
+    }
+
     log(`  Item #${item.id}: Running pipeline...`);
     track.attempted = true;
     result = await deps.runPipeline(config, context, {
       ...options,
       ...(mode === 'video' ? { mode } : {}),
+      ...(languages.length > 0 ? { languages } : {}),
       onStage: track.enter,
     });
+    // The same steps again, once per further language, each on an environment of its own. A
+    // language that fails costs its video, never the item.
+    if (result.status === 'success' && languages.length > 0) {
+      const variants: NonNullable<ScriptResult['variants']> = [];
+      for (const language of languages) {
+        let variant: ScriptResult;
+        if (!result.video?.ok) {
+          variant = { status: 'failed', errorMessage: 'not recorded: the first video failed, so there is no proven recording to record again' };
+        } else {
+          log(`  Item #${item.id}: Recording again in ${language}...`);
+          try {
+            variant = await deps.runPipeline(config, context, {
+              ...options, mode: 'video', variant: { language }, onStage: track.enter,
+            });
+          } catch (err) {
+            variant = { status: 'failed', errorMessage: String(err) };
+          }
+          log(`  Item #${item.id}: ${language} ${variant.status === 'success' && variant.video?.ok ? 'recorded' : `failed: ${variant.errorMessage ?? variant.video?.error ?? 'unknown error'}`}`);
+        }
+        variants.push({ language, result: variant });
+      }
+      result.variants = variants;
+      result.costUsd = (result.costUsd ?? 0) + variants.reduce((sum, v) => sum + (v.result.costUsd ?? 0), 0);
+      result.stages = [...(result.stages ?? []), ...variants.flatMap((v) => v.result.stages ?? [])];
+    }
     track.result = result;
     const costUsd = result.costUsd;
     log(`  Item #${item.id}: Agent cost $${(costUsd ?? 0).toFixed(4)}`);
@@ -481,6 +539,31 @@ async function runItem(
     }
     if (result.video?.notes?.length) {
       videoNote += `<p>Notes on the video:</p><ul>${result.video.notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`;
+    }
+    for (const { language, result: variant } of result.variants ?? []) {
+      const lang = escapeHtml(language);
+      const env = variant.env ? `<p>Environment of the ${lang} video:</p>\n${envList(variant.env)}` : '';
+      const reason = variant.status !== 'success' ? variant.errorMessage : variant.video?.ok ? undefined : variant.video?.error ?? 'no video was made';
+      if (reason !== undefined || !variant.video?.path) {
+        videoNote += `<p><strong>No ${lang} video was attached:</strong> ${escapeHtml(reason ?? 'unknown error')}</p>${env}`;
+        continue;
+      }
+      const size = deps.fileSize(variant.video.path);
+      const videoName = `demo-video-${item.id}-${language}.mp4`;
+      if (size > MAX_ATTACHMENT_BYTES) {
+        videoNote += `<p>The ${lang} demo video is too large to attach (${Math.round(size / 1048576)} MB). It is on the server at <code>${escapeHtml(variant.video.path)}</code>.</p>${env}`;
+        continue;
+      }
+      try {
+        const video = await deps.uploadAttachment(config, videoName, deps.readVideo(variant.video.path));
+        await deps.linkAttachment(config, item.id, video.url, `Demo video (${language}) for ${result.feature ?? title}`);
+        videoNote += `<p>The ${lang} demo video is attached as <code>${escapeHtml(videoName)}</code>: the same steps on a ${lang} environment, with ${lang} voice and subtitles. It is a draft: watch it before sharing.</p>${env}`;
+      } catch (err) {
+        videoNote += `<p><strong>The ${lang} demo video could not be attached:</strong> ${escapeHtml(String(err))}. It is on the server at <code>${escapeHtml(variant.video.path)}</code>.</p>${env}`;
+      }
+      if (variant.video.notes?.length) {
+        videoNote += `<p>Notes on the ${lang} video:</p><ul>${variant.video.notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`;
+      }
     }
     await deps.addComment(config, item.id, buildEnvComment(result, fileName, videoNote, extra()));
 
@@ -577,6 +660,17 @@ function buildDryRunReport(
 
   if (result.errorMessage) {
     lines.push('', `Error: ${result.errorMessage}`);
+  }
+
+  if (result.video) {
+    lines.push('', `Video: ${result.video.ok ? result.video.path : `failed: ${result.video.error ?? 'unknown error'}`}`);
+  }
+  for (const { language, result: variant } of result.variants ?? []) {
+    const video = variant.status !== 'success'
+      ? `failed: ${variant.errorMessage ?? 'unknown error'}`
+      : variant.video?.ok ? variant.video.path : `failed: ${variant.video?.error ?? 'no video was made'}`;
+    lines.push('', `--- ${language} ---`, `  Video: ${video}`);
+    if (variant.env) lines.push(`  Environment: ${variant.env.name} (${variant.env.id})`, `  URL:      ${variant.env.url}`, `  Username: ${variant.env.username}`, `  Password: ${variant.env.password}`);
   }
 
   if (result.scriptPath) {

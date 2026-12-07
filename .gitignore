@@ -16,3 +16,6 @@ output/
 # Local tool config (may hold environment credentials)
 .mcp.json
 .vscode/
+
+# Server-only ruleset, copied in for local pull request builds (see config/worktree-overlay/README.md)
+config/worktree-overlay/banking/Banking Rulesets/.cli-ruleset.json

@@ -1,7 +1,10 @@
 # The demo company
 
-Every demo runs in the company the pipeline provisions. It is not empty and not Danish. Build the
-demo story on the values below, not on values a customer in the feature's home market would have.
+Every demo runs in the company the pipeline provisions. It is not empty, and it is not the company
+a customer in the feature's home market would have. Build the demo story on the values below.
+
+A demo can run in more than one company: when the brief has the section "The same demo is recorded
+on other localizations", read "More than one demo company" at the end of this file first.
 
 ## What the company holds
 
@@ -20,6 +23,8 @@ or have the PTE set it.
 
 ## Rules
 
+These hold for the first company, the one the table describes.
+
 - **A setup value the story depends on is never assumed.** When what the screen shows follows from
   a company-wide value (the local currency, the country, a setup field), either build the story on
   the value in the table, or have the PTE set the value it needs.
@@ -35,3 +40,23 @@ or have the PTE set it.
   A wrong assumption then fails the publish with a clear message instead of the video.
 - **Say it in the script.** "Before you record" states the value the story uses (for example
   "The company's local currency is GBP").
+
+## More than one demo company
+
+When the brief has the section "The same demo is recorded on other localizations", the PTE is
+installed and the steps are recorded in several demo companies, one per localization. They differ
+in company name, local currency, standard records and the language on screen. The table above
+describes the first one only; the others are not listed, so nothing about them may be assumed.
+
+- **The PTE creates every record the story uses**, with the same codes and names in every company.
+  A bank account, a vendor, a currency the story needs is created by the PTE, not taken from the
+  company's standard data: the standard records of one company are not in the next.
+- **A company-wide value is read at run time or set without a condition.** Code that needs the
+  local currency reads General Ledger Setup. When the story needs one certain value, the PTE sets
+  it in every company and `VerifyDemoData()` checks it. "Prefer the company's own value" still
+  holds: build the story so that it is true whatever the local currency is.
+- **The script names nothing that differs between the companies**: no company name, no local
+  currency code, no amount that is only right in one currency, no standard record. It names what
+  the PTE seeded.
+- **The script stays English.** The other videos get their on-screen names from the product's
+  translations. Don't write captions in another language, and don't describe the screen as English.

@@ -1,0 +1,8 @@
+steps:
+  "0": Choose New to create a bank account.
+  "2": Enter a number for the account.
+  "3": Give the account a name.
+  "5": Choose Amount as the match tolerance type.
+  "6": Set the match tolerance value.
+  "7": Choose Delete to remove the account again.
+  "8": Confirm with Yes.

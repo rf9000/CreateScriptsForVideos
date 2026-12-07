@@ -9,6 +9,7 @@ import type { Frame, Locator, Page } from 'playwright';
  * markup probed on BC 29 (probe-fasttab.ts).
  */
 
+import { readActionCaption } from './dialog.ts';
 import type { RecordingStep as Step, StagingHints } from './recording.ts';
 export type { StagingHints };
 
@@ -57,6 +58,7 @@ export async function findTarget(frame: Frame, step: Step): Promise<Locator | un
   const scopes = (await dialog.count()) > 0 ? [dialog, frame.locator('body')] : [frame.locator('body')];
   const field = fieldOf(step);
   const caption = shownCaption(step);
+  let live: string | undefined;
 
   for (const scope of scopes) {
     if (field && (step.type === 'input' || step.type === 'focus' || step.type === 'validate')) {
@@ -75,15 +77,21 @@ export async function findTarget(frame: Frame, step: Step): Promise<Locator | un
       ]);
       if (hit) return hit;
     } else if (actionOf(step) || step['caption']) {
-      const name = (step['caption'] as string | undefined) ?? caption ?? actionOf(step)!;
-      const hit = await lastVisible([
-        scope.getByRole('menuitem', { name, exact: true }),
-        scope.getByRole('button', { name, exact: true }),
-        scope.getByRole('link', { name, exact: true }),
-        scope.getByRole('menuitemradio', { name, exact: true }),
-        scope.getByText(name, { exact: true }),
-      ]);
-      if (hit) return hit;
+      // The caption the client shows now comes first: the one in the description is in the
+      // language the recording was written in.
+      const action = actionOf(step);
+      live ??= action ? await readActionCaption(frame, action) : undefined;
+      const names = [...new Set([step['caption'] as string | undefined, live, caption, action].filter((n): n is string => !!n))];
+      for (const name of names) {
+        const hit = await lastVisible([
+          scope.getByRole('menuitem', { name, exact: true }),
+          scope.getByRole('button', { name, exact: true }),
+          scope.getByRole('link', { name, exact: true }),
+          scope.getByRole('menuitemradio', { name, exact: true }),
+          scope.getByText(name, { exact: true }),
+        ]);
+        if (hit) return hit;
+      }
     } else if (step.target?.some((t) => t['repeater'])) {
       // Row invoke: the current (selected) row of the grid, else the first data row.
       const hit = await lastVisible([
@@ -284,13 +292,14 @@ export async function stage(
   if (!target && field) {
     // Fields marked Importance = Additional hide behind the FastTab's "Show more".
     const hinted = hints.fieldGroups?.[field];
-    const buttons = frame.locator(hinted ? `${SHOW_MORE}[aria-label="${hinted}, Show more"]` : SHOW_MORE);
+    // The label is "<FastTab>, Show more", the last words in the client's language.
+    const buttons = frame.locator(hinted ? `${SHOW_MORE}[aria-label^="${hinted}, "]` : SHOW_MORE);
     const labels = (await buttons.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''))).filter(Boolean);
     for (const label of labels) {
       const btn = frame.locator(`${SHOW_MORE}[aria-label="${label}"]`).first();
       if (!(await btn.isVisible().catch(() => false))) continue;
       await btn.click();
-      report.showMore.push(label.replace(', Show more', ''));
+      report.showMore.push(label.replace(/, [^,]*$/, ''));
       await idle();
       target = await find();
       if (target) break;

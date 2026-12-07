@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 import type { Browser, BrowserContext, Frame, Page } from 'playwright';
 import type { Recording } from './recording.ts';
+// dialog.ts uses this module's play and awaitFrame; each uses the other only when called.
+import { answerHttpConsent } from './dialog.ts';
 
 /**
  * The BC side of recording: log in off camera, wait for the web client to be
@@ -124,6 +126,12 @@ export async function dismissStartupDialogs(page: Page, settleMs = 0): Promise<s
       closed.push(text.source);
       hit = true;
     }
+    // The same platform question on a client in another language, known by its shape.
+    const consent = await answerHttpConsent(page).catch(() => undefined);
+    if (consent) {
+      closed.push(`outside-service question "${consent}"`);
+      hit = true;
+    }
     if (hit) quietSince = Date.now();
     else if (Date.now() - quietSince >= settleMs) break;
     await page.waitForTimeout(500);
@@ -202,6 +210,8 @@ export async function openSession(
     url: string; profile?: string; pageId?: number | string; user: string; password: string; videoDir: string;
     /** Runs on the start page off camera, before the video context opens (the recording's prepare steps). */
     prepare?: (page: Page) => Promise<void>;
+    /** Runs right after sign-in, off camera, before the start page is opened (a user setting to change). */
+    beforeStart?: (page: Page) => Promise<void>;
   },
 ): Promise<{ context: BrowserContext; page: Page; videoStartedAt: number }> {
   const start = startUrl(opts.url, opts.profile, opts.pageId);
@@ -218,6 +228,10 @@ export async function openSession(
   await awaitFrame(authPage);
   await dismissStartupDialogs(authPage);
   const landed = authPage.url();
+  if (opts.beforeStart) {
+    await opts.beforeStart(authPage);
+    await awaitFrame(authPage);
+  }
   // The login redirect drops the query, so the deep link goes back onto where it landed. Open
   // it once off camera too: questions the start page asks first (the Continia external-services
   // one) are answered here and stay answered, so the video starts on the page itself.

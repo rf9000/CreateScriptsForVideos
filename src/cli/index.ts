@@ -8,6 +8,8 @@ import { getWorkItem } from '../sdk/azure-devops-client.ts';
 import { processItem, defaultProcessorDeps } from '../services/processor.ts';
 import { briefWorkItem, parseBrief } from '../services/brief.ts';
 import { describePage, loadSymbolIndex } from '../video/symbols.ts';
+import { localCaptions } from '../video/captions.ts';
+import { loadTranslations } from '../video/translations.ts';
 import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { existsSync, readFileSync } from 'fs';
 
@@ -23,8 +25,9 @@ Commands:
   test-item <id>   Process a single work item (dry-run, no ADO writes)
   test-item --brief <file.md> [--id <n>] [--product <key>]
                    Process a local brief instead (# Title, then description); no ADO at all
-  symbols <pte-folder> <page>
-                   List a page's real field/action/repeater names (from the PTE's symbols)
+  symbols <pte-folder> <page> [--language <tag>]
+                   List a page's real field/action/repeater names (from the PTE's symbols);
+                   with a language, also what the page shows in it
   recording-check <item-folder> <pte-folder>
                    Check recording.yml steps and names; write FastTab hints when clean
   help             Show this help message
@@ -33,6 +36,11 @@ Options:
   --dry-run        Skip Azure DevOps writes. The pipeline still runs at full cost: it provisions a BC environment and publishes apps.
   --resume         (test-item) Continue from the item's saved pipeline state instead of starting over.
   --video          (test-item) Also record the demo video, as if the item were tagged create video.
+  --language <tag> (test-item) Record the video in this language (da-DK): the client's language and formats,
+                   on the localization the product names for it. Default: VIDEO_LOCALE.
+  --languages <tags>
+                   (test-item) Also record the video in these languages (da-DK,de-DE), each on an
+                   environment of its own, as if the item carried a language tag for each.
   --product <key>  (test-item) Use this product profile instead of the item's area path.
                    A local brief has no area path: it defaults to banking.
 
@@ -45,6 +53,8 @@ Environment variables:
   PRODUCT_REPOS_DIR         Folder holding the read-only product repo clones (default: .)
   CREATE_SCRIPT_TAG         Tag that opts items in (default: "create script")
   CREATE_VIDEO_TAG          Tag that also records a demo video (default: "create video")
+  VIDEO_LANGUAGE_TAG_PREFIX Start of a tag that asks for the video in a further language; the language tag
+                            follows it, e.g. "video da-DK" (default: "video ")
   OPENAI_API_KEY            OpenAI key for video narration (required for video items)
   VIDEO_LOCALE              Narration locale (default: en-US)
   VIDEO_HEADED              Show the browser while recording (default: false)
@@ -118,8 +128,23 @@ switch (command) {
     const productArg = productIndex >= 0 ? process.argv[productIndex + 1] : undefined;
     // A local brief has no area path to select a product from.
     const productKey = productArg ?? (briefPath ? DEFAULT_PRODUCT_KEY : undefined);
+    const languageIndex = process.argv.indexOf('--language');
+    const language = languageIndex >= 0 ? process.argv[languageIndex + 1] : undefined;
+    if (languageIndex >= 0 && !/^[a-z]{2,3}-[A-Z]{2}$/.test(language ?? '')) {
+      console.error(`--language needs a language tag such as da-DK, not "${language ?? ''}"`);
+      process.exitCode = 1;
+      break;
+    }
+    const alsoIndex = process.argv.indexOf('--languages');
+    const also = alsoIndex >= 0 ? (process.argv[alsoIndex + 1] ?? '').split(',').map((tag) => tag.trim()).filter(Boolean) : undefined;
+    if (alsoIndex >= 0 && (!also?.length || also.some((tag) => !/^[a-z]{2,3}-[A-Z]{2}$/.test(tag)))) {
+      console.error(`--languages needs language tags such as da-DK or da-DK,de-DE, not "${process.argv[alsoIndex + 1] ?? ''}"`);
+      process.exitCode = 1;
+      break;
+    }
     const options = {
       resume: process.argv.includes('--resume'),
+      ...(also ? { languages: also } : {}),
       ...(process.argv.includes('--video') ? { mode: 'video' as const } : {}),
       ...(productKey ? { productKey } : {}),
     };
@@ -136,6 +161,7 @@ switch (command) {
       const brief = parseBrief(readFileSync(briefPath, 'utf-8'), briefPath, id);
       const config = loadAppConfig({ requireAdo: false });
       config.dryRun = true;
+      if (language) config.videoLocale = language;
       console.log(`[DRY RUN] Testing brief "${brief.title}" as item #${brief.id} (no ADO; pipeline runs at full cost)\n`);
       result = await processItem(
         config,
@@ -145,12 +171,13 @@ switch (command) {
       );
     } else {
       if (!itemIdArg || isNaN(Number(itemIdArg))) {
-        console.error('Usage: create-scripts test-item <work-item-id> | --brief <file.md> [--id <n>] [--resume] [--video] [--product <key>]');
+        console.error('Usage: create-scripts test-item <work-item-id> | --brief <file.md> [--id <n>] [--resume] [--video] [--language <tag>] [--product <key>]');
         process.exitCode = 1;
         break;
       }
       const config = loadAppConfig();
       config.dryRun = true;
+      if (language) config.videoLocale = language;
       console.log(
         `[DRY RUN] Testing processing for work item #${itemIdArg} (no ADO writes; pipeline runs at full cost)\n`,
       );
@@ -166,13 +193,21 @@ switch (command) {
 
   case 'symbols': {
     // For the recording agent: real names of a page, from the PTE's symbol packages.
-    const [ptePath, pageName] = [process.argv[3], process.argv.slice(4).join(' ')];
-    if (!ptePath || !pageName) {
-      console.error('Usage: create-scripts symbols <pte-folder> <page name>');
+    // `--language <tag>` also shows what the page shows in that language.
+    const words = process.argv.slice(4);
+    const at = words.indexOf('--language');
+    const symbolLanguage = at >= 0 ? words[at + 1] : undefined;
+    if (at >= 0) words.splice(at, 2);
+    const [ptePath, pageName] = [process.argv[3], words.join(' ')];
+    if (!ptePath || !pageName || (at >= 0 && !symbolLanguage)) {
+      console.error('Usage: create-scripts symbols <pte-folder> <page name> [--language <tag>]');
       process.exitCode = 1;
       break;
     }
-    console.log(describePage(loadSymbolIndex(symbolDirsFor(ptePath)), pageName));
+    const symbolDirs = symbolDirsFor(ptePath);
+    const symbolIndex = loadSymbolIndex(symbolDirs);
+    const local = symbolLanguage ? localCaptions(symbolIndex, loadTranslations(symbolDirs, symbolLanguage)) : undefined;
+    console.log(describePage(symbolIndex, pageName, local));
     break;
   }
 
