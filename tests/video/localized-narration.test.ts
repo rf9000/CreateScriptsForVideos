@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { checkLocalizedNarration, loadVideoInputs, narrationFile } from '../../src/video/recording.ts';
@@ -7,6 +7,7 @@ import { expandAbbreviations, loadVideoLocale, voiceForLocale } from '../../src/
 import { buildIndex, describePage } from '../../src/video/symbols.ts';
 import { localCaptions } from '../../src/video/captions.ts';
 import { xliffId, type Translations } from '../../src/video/translations.ts';
+import { regionName } from '../../src/video/region.ts';
 
 const RECORDING = 'description: d\nsteps:\n  - type: validate\n    value: x\n';
 
@@ -140,5 +141,24 @@ describe('describePage with another language', () => {
     const text = describePage(index, 'Rule Card');
     expect(text).not.toContain('=>');
     expect(text).toContain('field Kind  "Kind"  [FastTab: General]  [values, give the caption: Fixed | Open]');
+  });
+});
+
+describe('every language a product offers', () => {
+  const products = readdirSync('products').filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join('products', f), 'utf-8')) as { key: string; languages?: Record<string, string> });
+  const languages = [...new Set(products.flatMap((p) => Object.keys(p.languages ?? {})))];
+
+  test('has narration settings that load, and a region name', () => {
+    expect(languages.length).toBeGreaterThan(0);
+    for (const language of languages) {
+      expect(loadVideoLocale(language), language).toBeDefined();
+      expect(regionName(language), language).toBeDefined();
+      // An abbreviation never changes a text that has none.
+      expect(expandAbbreviations('Continia Banking 2026', language)).toBe('Continia Banking 2026');
+    }
+  });
+
+  test('is written as a language tag', () => {
+    for (const language of languages) expect(language).toMatch(/^[a-z]{2,3}-[A-Z]{2}$/);
   });
 });

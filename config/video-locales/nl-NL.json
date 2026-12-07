@@ -1,0 +1,11 @@
+{
+  "voice": "nova",
+  "speed": 0.95,
+  "abbreviations": [
+    ["(?<![\\p{L}\\p{N}])(\\p{L}*)nr\\.", "$1nummer"],
+    ["(?<![\\p{L}\\p{N}])incl\\.", "inclusief"],
+    ["(?<![\\p{L}\\p{N}])excl\\.", "exclusief"],
+    ["(?<![\\p{L}\\p{N}])bijv\\.", "bijvoorbeeld"],
+    ["\\(LV\\)", "in lokale valuta"]
+  ]
+}

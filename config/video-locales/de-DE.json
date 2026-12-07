@@ -1,0 +1,13 @@
+{
+  "voice": "nova",
+  "speed": 0.95,
+  "abbreviations": [
+    ["(?<![\\p{L}\\p{N}])(\\p{L}*)nr\\.", "$1nummer"],
+    ["(?<![\\p{L}\\p{N}])inkl\\.", "inklusive"],
+    ["(?<![\\p{L}\\p{N}])exkl\\.", "exklusive"],
+    ["(?<![\\p{L}\\p{N}])bzw\\.", "beziehungsweise"],
+    ["(?<![\\p{L}\\p{N}])z\\. ?B\\.", "zum Beispiel"],
+    ["(?<![\\p{L}\\p{N}])MwSt\\.", "Mehrwertsteuer"],
+    ["\\(MW\\)", "in Mandantenwährung"]
+  ]
+}

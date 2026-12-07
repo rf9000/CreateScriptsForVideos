@@ -1,0 +1,10 @@
+{
+  "voice": "nova",
+  "speed": 0.95,
+  "abbreviations": [
+    ["(?<![\\p{L}\\p{N}])n\\u00B0", "numéro"],
+    ["(?<![\\p{L}\\p{N}])max\\.", "maximum"],
+    ["(?<![\\p{L}\\p{N}])p\\. ?ex\\.", "par exemple"],
+    ["\\(DS\\)", "en devise société"]
+  ]
+}

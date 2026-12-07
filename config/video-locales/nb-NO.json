@@ -1,0 +1,12 @@
+{
+  "voice": "nova",
+  "speed": 0.95,
+  "abbreviations": [
+    ["(?<![\\p{L}\\p{N}])(\\p{L}*)nr\\.", "$1nummer"],
+    ["(?<![\\p{L}\\p{N}])inkl\\.", "inkludert"],
+    ["(?<![\\p{L}\\p{N}])ekskl\\.", "eksklusive"],
+    ["(?<![\\p{L}\\p{N}])f\\. ?eks\\.", "for eksempel"],
+    ["(?<![\\p{L}\\p{N}])mva\\.", "merverdiavgift"],
+    ["\\(LV\\)", "i lokal valuta"]
+  ]
+}

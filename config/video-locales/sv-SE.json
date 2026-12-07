@@ -1,0 +1,11 @@
+{
+  "voice": "nova",
+  "speed": 0.95,
+  "abbreviations": [
+    ["(?<![\\p{L}\\p{N}])(\\p{L}*)nr\\.", "$1nummer"],
+    ["(?<![\\p{L}\\p{N}])inkl\\.", "inklusive"],
+    ["(?<![\\p{L}\\p{N}])exkl\\.", "exklusive"],
+    ["(?<![\\p{L}\\p{N}])t\\. ?ex\\.", "till exempel"],
+    ["\\(BVA\\)", "i bokföringsvaluta"]
+  ]
+}
