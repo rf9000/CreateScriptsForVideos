@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 import type { Browser, BrowserContext, Frame, Page } from 'playwright';
 import type { Recording } from './recording.ts';
+// dialog.ts uses this module's play and awaitFrame; each uses the other only when called.
+import { answerHttpConsent } from './dialog.ts';
 
 /**
  * The BC side of recording: log in off camera, wait for the web client to be
@@ -122,6 +124,12 @@ export async function dismissStartupDialogs(page: Page, settleMs = 0): Promise<s
     for (const { text, button, choose } of STARTUP_DIALOGS) {
       if (!(await answerDialog(page, text, button, choose))) continue;
       closed.push(text.source);
+      hit = true;
+    }
+    // The same platform question on a client in another language, known by its shape.
+    const consent = await answerHttpConsent(page).catch(() => undefined);
+    if (consent) {
+      closed.push(`outside-service question "${consent}"`);
       hit = true;
     }
     if (hit) quietSince = Date.now();

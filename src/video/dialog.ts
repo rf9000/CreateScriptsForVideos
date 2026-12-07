@@ -36,6 +36,8 @@ export type FormFacts = {
   buttons: FormControl[];
   /** A StrMenu's option list. */
   optionField?: FormControl;
+  /** The captions of the options in that list, in the order shown. */
+  options?: string[];
   /** A Message is closed by its own step type, which carries these. */
   message?: { automationId: string | null; text: string };
 };
@@ -126,6 +128,7 @@ export async function readForms(frame: Frame): Promise<FormFacts[]> {
       const buttons: any[] = [];
       const texts: string[] = [];
       let optionField: any;
+      const options: string[] = [];
       const add = (t: unknown) => { if (typeof t === 'string' && t.trim() && !texts.includes(t.trim())) texts.push(t.trim()); };
       add(form.caption);
       const walk = (c: any, depth: number) => {
@@ -138,7 +141,11 @@ export async function readForms(frame: Frame): Promise<FormFacts[]> {
             if (c.designName === 'AL:STRMENU') {
               optionField = control(c);
               add(c.stringValue);
-              for (const o of c.options ?? c.items ?? []) add(typeof o === 'string' ? o : o?.caption ?? o?.text ?? o?.name);
+              for (const o of c.options ?? c.items ?? []) {
+                const caption = typeof o === 'string' ? o : o?.caption ?? o?.text ?? o?.name;
+                add(caption);
+                if (typeof caption === 'string' && caption.trim()) options.push(caption.trim().replace(/&/g, ''));
+              }
             }
           }
         }
@@ -158,6 +165,7 @@ export async function readForms(frame: Frame): Promise<FormFacts[]> {
         text: texts.join(' | ').replace(/&/g, ''),
         buttons,
         ...(optionField ? { optionField } : {}),
+        ...(options.length ? { options } : {}),
         ...(isMessage ? { message: { automationId: form.message?.automationId ?? null, text: String(form.message?.text ?? '') } } : {}),
       };
     };
@@ -254,6 +262,41 @@ export function engineSteps(step: DialogStep, dialog: FormFacts, checkText = tru
     description: `Invoke <caption>${button.caption}</caption>`,
   }]);
   return { slices };
+}
+
+/**
+ * Business Central's own question whether an extension may call an outside service, asked the
+ * first time the extension does. It is known without reading its words, which are in the client's
+ * language: an option list of four (allow or block, always or once) under OK and Cancel, in a
+ * dialog that names the extension the way only the platform does, `'<app> by <publisher>'`.
+ * Undefined when the dialog on top is anything else.
+ */
+export function httpConsentOf(forms: FormFacts[]): FormFacts | undefined {
+  const top = topDialog(forms);
+  if (!top || top.kind !== 'dialog' || !top.optionField || top.options?.length !== 4) return undefined;
+  if (!findButton(top.buttons, 'OK') || !findButton(top.buttons, 'Cancel')) return undefined;
+  return /'[^'|]+ by [^'|]+'/.test(top.text) ? top : undefined;
+}
+
+/**
+ * Answers that question with its first option, "allow always", so it is asked once per extension
+ * and never on camera. Returns what it answered, or undefined when the question is not open.
+ */
+export async function answerHttpConsent(page: Page): Promise<string | undefined> {
+  let consent: FormFacts | undefined;
+  try {
+    consent = httpConsentOf(await readForms(await awaitFrame(page)));
+  } catch {
+    return undefined;
+  }
+  if (!consent) return undefined;
+  const built = engineSteps({ text: '', button: 'OK', choose: consent.options![0]!, optional: false }, consent, false);
+  if ('error' in built) return undefined;
+  for (const steps of built.slices) {
+    const result = await play(page, { description: 'allow the extension to call outside services', steps });
+    if (errorText(result.error) ?? errorText(result.fileErrors)) return undefined;
+  }
+  return consent.text.slice(0, 160);
 }
 
 export type DialogAnswer = { error?: string; skipped?: boolean; cursor: boolean };
