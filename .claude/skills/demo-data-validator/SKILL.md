@@ -45,6 +45,14 @@ company is CRONUS International Ltd. with local currency `GBP`. A script that te
 another value is a blocker, unless the PTE sets that value without a condition and
 `VerifyDemoData()` checks it. A PTE that sets such a value "only when blank" does not set it.
 
+When the brief has the section "The same demo is recorded on other localizations", the same PTE and
+steps also run in other demo companies, whose company-wide values differ and are not in that file.
+These are then blockers too:
+- a "You'll see" value, a step or a narration line that depends on a company-wide value of one
+  company (its name, its local currency, a record only its standard data holds), unless the PTE
+  sets that value without a condition and `VerifyDemoData()` checks it;
+- a step that uses a record the PTE does not create.
+
 Any script text (starting state, narration, gaps) that asks the presenter to install an app, publish
 an extension, or prepare setup data is a blocker, because the pipeline supplies all of that. The fix
 is to seed the data in the PTE or rely on the deploy stage publishing `banking-demo`. The presenter

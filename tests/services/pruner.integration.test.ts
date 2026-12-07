@@ -21,6 +21,7 @@ function config(dir: string, retentionDays: number): AppConfig {
     pollIntervalMinutes: 5,
     dryRun: false, areaPath: '', createScriptTag: 'create script',
     createVideoTag: 'create video',
+    videoLanguageTagPrefix: 'video ',
     openaiApiKey: '',
     videoLocale: 'en-US',
     videoHeaded: false,

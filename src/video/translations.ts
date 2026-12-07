@@ -12,8 +12,7 @@ import { strFromU8, unzipSync } from 'fflate';
 /** One step of an id: the kind as the file writes it (Page, Control, Action, Table, Field, EnumType, EnumValue, ...) and the AL name. */
 export type XliffToken = [kind: string, name: string];
 
-/** The language the products' captions and every recording are written in. */
-export const SOURCE_LANGUAGE = 'en-US';
+export { SOURCE_LANGUAGE } from '../types/index.ts';
 
 export type Translations = { language: string; units: Map<string, string> };
 

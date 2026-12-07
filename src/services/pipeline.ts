@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { z } from 'zod';
 import type { AppConfig, EnvDetails, ItemMode, ScriptResult, StageUsage } from '../types/index.ts';
@@ -163,6 +163,8 @@ export interface PipelineDeps {
   checkRecording: (itemDir: string, ptePath: string) => string[];
   /** Problems of narration.<language>.yml against narration.yml; empty = fine. */
   checkLocalizedNarration: (itemDir: string, language: string) => string[];
+  /** Copies what a language's run takes over from the item's first run: script, PTE, recording, narration. */
+  seedVariant: (from: ItemPaths, to: ItemPaths) => void;
   /** Worktrees of pull requests; created only for a run with a source. */
   productSource: (config: AppConfig) => ProductSource;
   publishBranchApps: typeof publishBranchApps;
@@ -200,6 +202,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   makeVideo: (input) => makeVideo(input),
   checkRecording: (itemDir, ptePath) => checkRecording(itemDir, loadSymbolIndex(symbolDirsFor(ptePath))),
   checkLocalizedNarration: (itemDir, language) => checkLocalizedNarration(itemDir, language),
+  seedVariant: (from, to) => seedVariant(from, to),
   enforcePteIdentity: (ptePath, identity) => enforcePteIdentity(ptePath, identity),
   enforcePteActivation: (ptePath, profile) => enforcePteActivation(ptePath, profile),
   alignActivationApp: (cli, envId, ptePath) => alignActivationApp(cli, envId, ptePath),
@@ -216,13 +219,19 @@ export interface ItemPaths {
   statePath: string;
 }
 
-export function itemPaths(config: AppConfig, itemId: number): ItemPaths {
-  const outDir = resolve(config.workspaceOutputDir, String(itemId));
+/**
+ * Where an item's files live. `language`: the folder of the item's video in that language, below
+ * the item folder (`<id>/da-DK/`); it holds its own copy of the script, the PTE and the recording,
+ * because the PTE's symbols and the video belong to that language's environment.
+ */
+export function itemPaths(config: AppConfig, itemId: number, language?: string): ItemPaths {
+  const folder = language ? [String(itemId), language] : [String(itemId)];
+  const outDir = resolve(config.workspaceOutputDir, ...folder);
   return {
     scriptPath: join(outDir, 'recording-script.md'),
     // One level below the item folder, so deploying from the PTE's parent gives
     // each item its own workspace root (the CLI writes <root>/.alpackages there).
-    ptePath: resolve(config.pteOutputDir, String(itemId), 'pte'),
+    ptePath: resolve(config.pteOutputDir, ...folder, 'pte'),
     statePath: join(outDir, 'pipeline-state.json'),
   };
 }
@@ -294,8 +303,28 @@ function pathsBlock(config: AppConfig, product: ProductProfile, repoPath: string
   ].join('\n');
 }
 
-function envName(context: WorkItemContext, seam: boolean): string {
-  const suffix = seam ? ' (demo seam)' : '';
+/**
+ * Tells the agent stages that the PTE and the steps they write are used again on other
+ * localizations: another company, another local currency, another language on screen.
+ */
+export function otherLocalizations(product: Pick<ProductProfile, 'languages'>, languages: string[], first: string): string | undefined {
+  const rows = languages
+    .map((language) => ({ language, localization: localizationFor(product, language, first) }))
+    .filter((row) => row.localization !== first);
+  if (rows.length === 0) return undefined;
+  return [
+    '## The same demo is recorded on other localizations',
+    `After this environment, the same PTE is installed and the same steps are recorded on: ${rows.map((r) => `${r.localization} (${r.language})`).join(', ')}.`,
+    'Each is another demo company: another company name, another local currency, other standard data, the screen in another language.',
+    '- The PTE creates every record the story uses. It does not rely on a record the demo company happens to hold.',
+    '- A company-wide value (the local currency, the country) is read at run time, or set by the PTE without a condition and checked in `VerifyDemoData()`. It is never assumed.',
+    '- The script and the recording name no value that differs between the companies: no company name, no amount in a local currency that only one of them has.',
+    '- Codes and names the PTE seeds are the same everywhere; that is what the steps and the checks use.',
+  ].join('\n');
+}
+
+function envName(context: WorkItemContext, seam: boolean, language?: string): string {
+  const suffix = `${language ? ` ${language}` : ''}${seam ? ' (demo seam)' : ''}`;
   return `${`Demo #${context.itemId} ${context.itemTitle}`.slice(0, 60 - suffix.length).trim()}${suffix}`;
 }
 
@@ -331,6 +360,18 @@ export interface PipelineOptions {
   productKey?: string;
   /** 'video' also records a demo video. Default 'script'. */
   mode?: ItemMode;
+  /**
+   * Languages the item's video is also wanted in, besides the one recordings are written in. The
+   * run itself records one video; this tells its agent stages that the same PTE and steps are
+   * used again on other localizations.
+   */
+  languages?: string[];
+  /**
+   * Record the item's video again in this language. The run takes the script, the PTE and the
+   * recording of the item's first run as they are, gives them an environment of the language's
+   * localization, and records there. It writes no script and no recording of its own.
+   */
+  variant?: { language: string };
   /** Called as each step starts, for the dashboard's stage chips. */
   onStage?: (stage: PipelineStage) => void;
 }
@@ -344,26 +385,75 @@ export const PIPELINE_STAGES = [
 ] as const;
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
+/** Files of the item folder a language's run takes over, besides the script and the PTE. */
+const VARIANT_FILES = ['recording.yml', 'narration.yml', 'recording.staging.yml'];
+
+/**
+ * Copies the first run's output into a language's folder. The symbol packages are left behind:
+ * they are the first environment's, and the language's own are downloaded when its PTE is deployed.
+ */
+export function seedVariant(from: ItemPaths, to: ItemPaths): void {
+  const fromDir = join(from.scriptPath, '..');
+  const toDir = join(to.scriptPath, '..');
+  rmSync(toDir, { recursive: true, force: true });
+  rmSync(join(to.ptePath, '..'), { recursive: true, force: true });
+  mkdirSync(toDir, { recursive: true });
+  cpSync(from.scriptPath, to.scriptPath);
+  for (const file of VARIANT_FILES) {
+    if (existsSync(join(fromDir, file))) cpSync(join(fromDir, file), join(toDir, file));
+  }
+  cpSync(from.ptePath, to.ptePath, {
+    recursive: true,
+    filter: (source) => !/[\\/]\.alpackages([\\/]|$)/.test(source),
+  });
+}
+
 export async function runPipeline(
-  config: AppConfig,
+  baseConfig: AppConfig,
   context: WorkItemContext,
   options: PipelineOptions = {},
   deps: PipelineDeps = defaultPipelineDeps,
 ): Promise<ScriptResult> {
-  const paths = itemPaths(config, context.itemId);
+  const variant = options.variant;
+  // A language's run is the same pipeline with that language as the video's.
+  const config: AppConfig = variant ? { ...baseConfig, videoLocale: variant.language } : baseConfig;
+  const paths = itemPaths(config, context.itemId, variant?.language);
   const stages: StageUsage[] = [];
   const cli = deps.cli(config);
 
   // A fresh run on an item that already has output is a re-run after a retag.
   // Checked before generate overwrites the files.
   const previous =
-    !options.resume && deps.fileExists(paths.scriptPath) && deps.fileExists(join(paths.ptePath, 'app.json'));
+    !variant && !options.resume && deps.fileExists(paths.scriptPath) && deps.fileExists(join(paths.ptePath, 'app.json'));
   if (!options.resume) deps.clearState(paths.statePath);
   const loaded = options.resume ? deps.loadState(paths.statePath) : undefined;
-  const state: PipelineState = loaded || {};
+  let seeded: PipelineState | undefined;
+  if (variant && !loaded) {
+    // What the first run decided and wrote is taken as it is; the environment and the video are new.
+    const first = deps.loadState(itemPaths(baseConfig, context.itemId).statePath);
+    if (!first?.generate || !first.recordingChecked) {
+      return {
+        status: 'failed',
+        errorMessage: `no ${variant.language} video: the item's first run left no checked recording to record again`,
+      };
+    }
+    try {
+      deps.seedVariant(itemPaths(baseConfig, context.itemId), paths);
+    } catch (err) {
+      return { status: 'failed', errorMessage: `no ${variant.language} video: ${err instanceof Error ? err.message : String(err)}` };
+    }
+    seeded = {
+      generate: first.generate,
+      ...(first.validate ? { validate: first.validate } : {}),
+      ...(first.productKey ? { productKey: first.productKey } : {}),
+      ...(first.source ? { source: first.source } : {}),
+      recordingChecked: true,
+    };
+  }
+  const state: PipelineState = loaded || seeded || {};
   const save = () => deps.saveState(paths.statePath, state);
   // Resume keeps the mode of the first attempt (the tag is gone by then).
-  const mode: ItemMode = options.mode ?? state.mode ?? 'script';
+  const mode: ItemMode = variant ? 'video' : options.mode ?? state.mode ?? 'script';
   state.mode = mode;
   // The source is fixed by the first attempt: a resume builds the commit its environment has.
   // A state file without one was a run on main.
@@ -472,7 +562,9 @@ export async function runPipeline(
     if (!state.envId && !state.profileId) {
       enter('profile');
       try {
-        if (config.envProfileId) {
+        // A pinned profile is the one of the configured localization; a language with a
+        // localization of its own gets the profile of that one.
+        if (config.envProfileId && localization === config.envLocalization) {
           state.profileId = config.envProfileId;
         } else {
           const required = requiredBcVersion(productApps);
@@ -491,7 +583,9 @@ export async function runPipeline(
       }
     }
 
-    let brief = buildBrief(context, source);
+    const others = otherLocalizations(product, options.languages ?? [], localization);
+    const withOthers = (text: string) => (others ? `${text}\n\n${others}` : text);
+    let brief = withOthers(buildBrief(context, source));
     let where = pathsBlock(config, product, repoPath, paths);
 
     // A. Generate: research, PTE, recording script.
@@ -551,7 +645,7 @@ export async function runPipeline(
         return failed(`checkout of ${sourceLabel(source)} failed: ${err instanceof Error ? err.message : String(err)}`);
       }
       // The later stages get the prompts a resume of this item would give them.
-      brief = buildBrief(context, source);
+      brief = withOthers(buildBrief(context, source));
       readDirs = [repoPath];
       productApps = deps.discoverApps(repoPath);
       countryDir = countryAppDir(productApps, product, localization);
@@ -605,7 +699,7 @@ export async function runPipeline(
       if (!state.envId) {
         if (!state.profileId) return failed('no profile resolved for provisioning');
         log(`  Provisioning environment from profile ${state.profileId}...`);
-        state.envId = await cli.createEnvironment(envName(context, state.generate.demoSeam === true), state.profileId);
+        state.envId = await cli.createEnvironment(envName(context, state.generate.demoSeam === true, variant?.language), state.profileId);
         save();
       }
       await deps.waitForRunning(cli, state.envId, config.envReadyTimeoutMinutes * 60_000);

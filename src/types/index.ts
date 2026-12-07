@@ -15,6 +15,11 @@ export interface AppConfig {
   createScriptTag: string;
   /** Work-item tag that opts an item into script generation plus a recorded video. */
   createVideoTag: string;
+  /**
+   * What a tag that asks for the video in a further language starts with; the language tag follows
+   * (`video da-DK`). Such a tag only counts beside the video tag, and stays on the item.
+   */
+  videoLanguageTagPrefix: string;
   /** OpenAI key for narration (TTS). Required only when a video item runs. */
   openaiApiKey: string;
   /** Narration locale, e.g. en-US or da-DK (voice and speed per locale). */
@@ -62,6 +67,9 @@ export interface AppConfig {
   /** Settings for each LLM stage of the pipeline. */
   stages: Record<StageName, StageConfig>;
 }
+
+/** The language the products' captions and every recording are written in. */
+export const SOURCE_LANGUAGE = 'en-US';
 
 /** The pipeline stages that run an agent. */
 export type StageName = 'generate' | 'validate' | 'deploy' | 'recording' | 'localize';
@@ -204,6 +212,11 @@ export interface ScriptResult {
   /** Video outcome, set only for video items. */
   /** `notes`: what the recording agent said about the video, e.g. a part of the script it left out. */
   video?: { ok: boolean; path?: string; error?: string; notes?: string[] };
+  /**
+   * The item's video in further languages, one run each: its own environment and its own video.
+   * A language that failed is here too, with the reason; it does not fail the item.
+   */
+  variants?: Array<{ language: string; result: ScriptResult }>;
   /** The pull request the demo was built from. Absent = main. */
   source?: PrSource;
   /** Set for an item built with the demo seam: which answers are canned, and from which recipes. */

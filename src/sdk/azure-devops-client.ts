@@ -7,6 +7,7 @@ import type {
   WorkItemRelation,
   PullRequest,
 } from '../types/index.ts';
+import { SOURCE_LANGUAGE } from '../types/index.ts';
 
 export class AzureDevOpsError extends Error {
   override readonly name = 'AzureDevOpsError';
@@ -175,6 +176,25 @@ export function itemMode(config: AppConfig, item: WorkItemResponse): ItemMode | 
   if (tags.includes(config.createVideoTag.toLowerCase())) return 'video';
   if (tags.includes(config.createScriptTag.toLowerCase())) return 'script';
   return undefined;
+}
+
+/**
+ * The further languages an item's video is asked for in: one tag each, the prefix followed by a
+ * language tag (`video da-DK`). Returned as `xx-XX`, without repeats, in tag order. The language
+ * recordings are written in is always made, so a tag for it adds nothing.
+ */
+export function videoLanguages(config: AppConfig, item: WorkItemResponse): string[] {
+  const prefix = config.videoLanguageTagPrefix.toLowerCase();
+  const found: string[] = [];
+  for (const raw of String(item.fields['System.Tags'] ?? '').split(';')) {
+    const tag = raw.trim();
+    if (!tag.toLowerCase().startsWith(prefix)) continue;
+    const m = /^([a-z]{2,3})-([a-z]{2})$/i.exec(tag.slice(prefix.length).trim());
+    if (!m) continue;
+    const language = `${m[1]!.toLowerCase()}-${m[2]!.toUpperCase()}`;
+    if (language !== SOURCE_LANGUAGE && !found.includes(language)) found.push(language);
+  }
+  return found;
 }
 
 export async function queryTaggedWorkItems(

@@ -1,7 +1,9 @@
 import { join, resolve } from 'path';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { describe, test, expect, mock } from 'bun:test';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { runPipeline, buildBrief, itemPaths, ACTIVATION_APP_ID, generateOutputSchema } from '../../src/services/pipeline.ts';
+import { runPipeline, buildBrief, itemPaths, seedVariant, ACTIVATION_APP_ID, generateOutputSchema } from '../../src/services/pipeline.ts';
 import type { PipelineDeps, PipelineState, WorkItemContext } from '../../src/services/pipeline.ts';
 import type { ContiniaCli } from '../../src/services/continia-cli.ts';
 import type { ProductSource } from '../../src/services/product-source.ts';
@@ -121,6 +123,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
     checkLocalizedNarration: mock((_itemDir: string, _language: string): string[] => []),
+    seedVariant: mock((_from: unknown, _to: unknown): void => {}),
     discoverApps: mock((_repoPath: string) => [
       { dir: 'base-application', name: 'Continia Banking', dependencies: [], dependencyIds: {}, application: '29.0.0.0', platform: '29.0.0.0' },
       { dir: 'banking-dk', name: 'Continia Banking DK', dependencies: [], dependencyIds: {}, id: 'dk-app-id', application: '29.0.0.0' },
@@ -1199,5 +1202,110 @@ describe('runPipeline — demo seam', () => {
     expect(deps.mainSource).not.toHaveBeenCalled();
     expect(deps.productSource).not.toHaveBeenCalled();
     expect(result.demoSeam).toBeUndefined();
+  });
+});
+
+describe('runPipeline — the video again in another language', () => {
+  const first: PipelineState = {
+    generate: outputs.generate, validate: outputs.validate, profileId: 'base-29.0.0.0', envId: 'env-1',
+    activated: true, recordingChecked: true, recordingNotes: ['Part 4 is left out.'], videoAttempted: true, mode: 'video',
+  } as PipelineState;
+
+  test('takes over script, PTE and recording, and gets an environment and a video of its own', async () => {
+    const { deps, query, cli, store } = makeDeps({ saved: first });
+    const config = testConfig();
+    const result = await runPipeline(config, context, { variant: { language: 'da-DK' } }, deps);
+
+    const own = itemPaths(config, 42, 'da-DK');
+    expect(deps.seedVariant).toHaveBeenCalledWith(itemPaths(config, 42), own);
+    // No script, no check and no recording of its own: deploy, then the narration, then the video.
+    const stages = query.mock.calls.map((c) => (c[0].options.systemPrompt as { append: string }).append);
+    expect(stages.map((s) => ['generate', 'validate', 'deploy', 'recording', 'localize'].find((n) => s.includes(`<${n}>`)))).toEqual(['deploy', 'localize']);
+    expect(deps.checkRecording).not.toHaveBeenCalled();
+    // The environment is the language's localization, named with the language.
+    expect(cli.createEnvironment.mock.calls[0]![1]).toBe('dk-29.0.0.0');
+    expect(cli.createEnvironment.mock.calls[0]![0]).toContain('da-DK');
+    const video = (deps.makeVideo.mock.calls[0] as unknown[])[0] as { itemDir: string; config: AppConfig; symbolDirs: string[] };
+    expect(video.itemDir).toBe(join(own.scriptPath, '..'));
+    expect(video.config.videoLocale).toBe('da-DK');
+    expect(video.symbolDirs[0]).toContain(join('42', 'da-DK', 'pte'));
+    expect(result.status).toBe('success');
+    expect(result.video?.ok).toBe(true);
+    expect(result.scriptPath).toBe(own.scriptPath);
+    // Its state is its own file; the first run's state is not written.
+    expect([...store.keys()]).toEqual([own.statePath]);
+    expect(store.get(own.statePath)!.narrationLanguages).toEqual(['da-DK']);
+  });
+
+  test('a pinned profile is for the configured localization only', async () => {
+    const { deps, cli } = makeDeps({ saved: first });
+    await runPipeline({ ...testConfig(), envProfileId: 'pinned' }, context, { variant: { language: 'da-DK' } }, deps);
+    expect(cli.createEnvironment.mock.calls[0]![1]).toBe('dk-29.0.0.0');
+  });
+
+  test('without a checked recording of the first run there is nothing to record again', async () => {
+    const { deps, cli } = makeDeps({ saved: { generate: outputs.generate } as PipelineState });
+    const result = await runPipeline(testConfig(), context, { variant: { language: 'da-DK' } }, deps);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toContain('no da-DK video');
+    expect(deps.seedVariant).not.toHaveBeenCalled();
+    expect(cli.createEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('the first run tells its agent stages that other localizations follow', async () => {
+    const { deps, query } = makeDeps();
+    await runPipeline(testConfig(), context, { mode: 'video', languages: ['da-DK'] }, deps);
+    const prompts = query.mock.calls.map((c) => c[0].prompt as string);
+    expect(prompts[0]).toContain('## The same demo is recorded on other localizations');
+    expect(prompts[0]).toContain('dk (da-DK)');
+    expect(prompts[1]).toContain('dk (da-DK)');
+  });
+
+  test('no further language, no such block', async () => {
+    const { deps, query } = makeDeps();
+    await runPipeline(testConfig(), context, { mode: 'video' }, deps);
+    expect(query.mock.calls[0]![0].prompt).not.toContain('other localizations');
+  });
+});
+
+describe('itemPaths', () => {
+  test('a language has its own folder below the item folder', () => {
+    const config = testConfig();
+    const item = itemPaths(config, 42);
+    const danish = itemPaths(config, 42, 'da-DK');
+    expect(danish.scriptPath).toBe(join(item.scriptPath, '..', 'da-DK', 'recording-script.md'));
+    expect(danish.statePath).toBe(join(item.statePath, '..', 'da-DK', 'pipeline-state.json'));
+    expect(danish.ptePath).toBe(join(item.ptePath, '..', 'da-DK', 'pte'));
+  });
+});
+
+describe('seedVariant', () => {
+  test('copies script, recording, narration and the PTE, and leaves the symbol packages behind', () => {
+    const root = mkdtempSync(join(tmpdir(), 'seed-'));
+    const from = { scriptPath: join(root, '42', 'recording-script.md'), ptePath: join(root, '42', 'pte'), statePath: join(root, '42', 'pipeline-state.json') };
+    const to = { scriptPath: join(root, '42', 'da-DK', 'recording-script.md'), ptePath: join(root, '42', 'da-DK', 'pte'), statePath: join(root, '42', 'da-DK', 'pipeline-state.json') };
+    mkdirSync(join(from.ptePath, '.alpackages'), { recursive: true });
+    mkdirSync(join(from.ptePath, 'src'), { recursive: true });
+    writeFileSync(from.scriptPath, '# script');
+    writeFileSync(from.statePath, '{}');
+    writeFileSync(join(root, '42', 'recording.yml'), 'steps: []');
+    writeFileSync(join(root, '42', 'narration.yml'), 'steps: {}');
+    writeFileSync(join(root, '42', 'demo.mp4'), 'video');
+    writeFileSync(join(from.ptePath, 'app.json'), '{}');
+    writeFileSync(join(from.ptePath, 'src', 'Install.Codeunit.al'), 'codeunit');
+    writeFileSync(join(from.ptePath, '.alpackages', 'Microsoft_Base Application.app'), 'w1 symbols');
+    // What an earlier attempt left in the language's folder goes.
+    mkdirSync(join(to.ptePath, '.alpackages'), { recursive: true });
+    writeFileSync(join(to.ptePath, '.alpackages', 'stale.app'), 'old');
+
+    seedVariant(from, to);
+
+    const dir = join(root, '42', 'da-DK');
+    expect(readdirSync(dir).sort()).toEqual(['narration.yml', 'pte', 'recording-script.md', 'recording.yml']);
+    expect(readdirSync(to.ptePath).sort()).toEqual(['app.json', 'src']);
+    expect(readFileSync(join(to.ptePath, 'src', 'Install.Codeunit.al'), 'utf-8')).toBe('codeunit');
+    // The first run's own files are untouched.
+    expect(readdirSync(join(from.ptePath, '.alpackages'))).toEqual(['Microsoft_Base Application.app']);
+    rmSync(root, { recursive: true, force: true });
   });
 });

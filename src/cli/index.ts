@@ -38,6 +38,9 @@ Options:
   --video          (test-item) Also record the demo video, as if the item were tagged create video.
   --language <tag> (test-item) Record the video in this language (da-DK): the client's language and formats,
                    on the localization the product names for it. Default: VIDEO_LOCALE.
+  --languages <tags>
+                   (test-item) Also record the video in these languages (da-DK,de-DE), each on an
+                   environment of its own, as if the item carried a language tag for each.
   --product <key>  (test-item) Use this product profile instead of the item's area path.
                    A local brief has no area path: it defaults to banking.
 
@@ -50,6 +53,8 @@ Environment variables:
   PRODUCT_REPOS_DIR         Folder holding the read-only product repo clones (default: .)
   CREATE_SCRIPT_TAG         Tag that opts items in (default: "create script")
   CREATE_VIDEO_TAG          Tag that also records a demo video (default: "create video")
+  VIDEO_LANGUAGE_TAG_PREFIX Start of a tag that asks for the video in a further language; the language tag
+                            follows it, e.g. "video da-DK" (default: "video ")
   OPENAI_API_KEY            OpenAI key for video narration (required for video items)
   VIDEO_LOCALE              Narration locale (default: en-US)
   VIDEO_HEADED              Show the browser while recording (default: false)
@@ -130,8 +135,16 @@ switch (command) {
       process.exitCode = 1;
       break;
     }
+    const alsoIndex = process.argv.indexOf('--languages');
+    const also = alsoIndex >= 0 ? (process.argv[alsoIndex + 1] ?? '').split(',').map((tag) => tag.trim()).filter(Boolean) : undefined;
+    if (alsoIndex >= 0 && (!also?.length || also.some((tag) => !/^[a-z]{2,3}-[A-Z]{2}$/.test(tag)))) {
+      console.error(`--languages needs language tags such as da-DK or da-DK,de-DE, not "${process.argv[alsoIndex + 1] ?? ''}"`);
+      process.exitCode = 1;
+      break;
+    }
     const options = {
       resume: process.argv.includes('--resume'),
+      ...(also ? { languages: also } : {}),
       ...(process.argv.includes('--video') ? { mode: 'video' as const } : {}),
       ...(productKey ? { productKey } : {}),
     };

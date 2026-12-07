@@ -39,7 +39,9 @@ the PTE, and any demo app, so it never asks the presenter to install or create a
 - **One UI interaction per step**, so the recorder never has to hold two actions in mind. A dialog or
   StrMenu choice that needs OK is its own step.
 - **Captions verbatim**, including any ellipsis (`Change Statement No....`), never the internal
-  object or field name. DemoPortal renders English regardless of locale, so write English captions.
+  object or field name. Write English captions: the script is written once, in English, also when
+  the demo is recorded on an environment in another language. The video in that language gets its
+  on-screen names from the product's translations, not from the script.
 - **List rows:** "Click the first (Nth) row" — they click the primary-key link; lists have no Edit
   button.
 - **Editing a card or worksheet:** include the step that switches to Edit mode before changing values.
