@@ -120,6 +120,13 @@ describe('valueShapeProblem', () => {
     expect(valueShapeProblem('Code[20]', '1.234,56')).toBeUndefined();
     expect(valueShapeProblem('Decimal', 1234.56)).toBeUndefined();
   });
+
+  test('a Boolean written as text is rejected; a real true or false passes', () => {
+    expect(valueShapeProblem('Boolean', 'true')).toContain('without quotes');
+    expect(valueShapeProblem('Boolean', 'No')).toContain('without quotes');
+    expect(valueShapeProblem('Boolean', true)).toBeUndefined();
+    expect(valueShapeProblem('Boolean', false)).toBeUndefined();
+  });
 });
 
 describe('localizationFor', () => {

@@ -216,6 +216,8 @@ Rules:
   recorder turns values into what the video's language shows, and it reads only this form:
   - an option or enum value: its English caption from the symbols tool;
   - a number: a decimal point and no other signs (`1234.56`, never `1.234,56`);
+  - a Boolean field (a toggle, a checkbox): `true` or `false` without quotes. The engine compares
+    a real true or false, and `"true"` in quotes never equals it;
   - a date: month/day/year (`12/31/2026`) or year-month-day (`2026-12-31`). A date shortcut (`t`
     for today) is an English word and fails on a client in another language: write a full date;
   - a dialog: its English words, and its button as `Yes`, `No`, `OK` or `Cancel`.

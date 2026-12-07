@@ -298,14 +298,20 @@ export function editableWhen(expr: string): { field: string; value: string } | u
 }
 
 /**
- * A number or date written another way than recordings write them: `1.234,56`, `31-12-2026`. A
- * recording is played in several languages, and the recorder converts only the one known form.
+ * A value written in a form the engine or the recorder does not read: a number or date written
+ * another way than recordings write them (`1.234,56`, `31-12-2026`; a recording is played in
+ * several languages, and the recorder converts only the one known form), or a Boolean as text.
  */
 export function valueShapeProblem(type: string | undefined, value: unknown): string | undefined {
   const text = typeof value === 'string' ? value.trim() : '';
   if (text === '') return undefined;
   if ((type === 'Decimal' || type === 'Integer' || type === 'BigInteger') && /^-?[\d.,\s]*\d[\d.,\s]*$/.test(text) && localNumber(text, SOURCE_LANGUAGE) === undefined) {
     return `is a number field; write the value with a decimal point and no other signs (1234.56), not "${text}"`;
+  }
+  // The engine compares a Boolean field with a real true or false; the text "true" never equals it,
+  // and its message shows the two alike (`Expected "true", but got "true"`).
+  if (type === 'Boolean') {
+    return `is a Boolean field; write true or false without quotes, not "${text}"`;
   }
   if (type === 'Date' && /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(text) && localDate(text, SOURCE_LANGUAGE) === undefined) {
     return `is a date field; write the date as month/day/year (12/31/2026) or year-month-day (2026-12-31), not "${text}"`;
