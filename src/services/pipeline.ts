@@ -13,9 +13,11 @@ import { makeVideo } from '../video/make-video.ts';
 import type { VideoResult } from '../video/make-video.ts';
 import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { loadSymbolIndex } from '../video/symbols.ts';
+import { checkLocalizedNarration, narrationFile } from '../video/recording.ts';
+import { SOURCE_LANGUAGE } from '../video/translations.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
 import type { AppIdentity, ProductProfile } from '../products/profile.ts';
-import { productByKey } from '../products/profile.ts';
+import { localizationFor, productByKey } from '../products/profile.ts';
 import { alignActivationApp, enforcePteActivation } from './pte-activation.ts';
 import type { ActivationProfile } from './pte-activation.ts';
 import { createProductSource } from './product-source.ts';
@@ -94,6 +96,12 @@ export const recordingOutputSchema = z.object({
   errorMessage: z.string().optional().describe('Required when status is failed'),
 });
 
+export const localizeOutputSchema = z.object({
+  status: z.enum(['success', 'failed']),
+  notes: z.array(z.string()).describe('Anything a reviewer of the video should know'),
+  errorMessage: z.string().optional().describe('Required when status is failed'),
+});
+
 export const deployOutputSchema = z.object({
   status: z.enum(['success', 'failed']),
   gaps: z.array(z.string()),
@@ -122,6 +130,8 @@ export interface PipelineState {
   recordingChecked?: boolean;
   /** What the recording agent said a reviewer of the video should know (e.g. a part it left out). */
   recordingNotes?: string[];
+  /** Languages the narration has been put in (narration.<tag>.yml written and checked). */
+  narrationLanguages?: string[];
   /** The country app (e.g. Continia Banking - W1) is installed from the catalogue. */
   countryAppInstalled?: boolean;
   /** Product of the first attempt, so a resume keeps it. Absent in older files = banking. */
@@ -151,6 +161,8 @@ export interface PipelineDeps {
   makeVideo: (input: Parameters<typeof makeVideo>[0]) => Promise<VideoResult>;
   /** Structure + symbol-name check of recording.yml; writes FastTab hints when clean. */
   checkRecording: (itemDir: string, ptePath: string) => string[];
+  /** Problems of narration.<language>.yml against narration.yml; empty = fine. */
+  checkLocalizedNarration: (itemDir: string, language: string) => string[];
   /** Worktrees of pull requests; created only for a run with a source. */
   productSource: (config: AppConfig) => ProductSource;
   publishBranchApps: typeof publishBranchApps;
@@ -187,6 +199,7 @@ export const defaultPipelineDeps: PipelineDeps = {
   discoverApps,
   makeVideo: (input) => makeVideo(input),
   checkRecording: (itemDir, ptePath) => checkRecording(itemDir, loadSymbolIndex(symbolDirsFor(ptePath))),
+  checkLocalizedNarration: (itemDir, language) => checkLocalizedNarration(itemDir, language),
   enforcePteIdentity: (ptePath, identity) => enforcePteIdentity(ptePath, identity),
   enforcePteActivation: (ptePath, profile) => enforcePteActivation(ptePath, profile),
   alignActivationApp: (cli, envId, ptePath) => alignActivationApp(cli, envId, ptePath),
@@ -322,9 +335,12 @@ export interface PipelineOptions {
   onStage?: (stage: PipelineStage) => void;
 }
 
-/** The pipeline's steps in run order; branch runs only for a pull request, recording and video only for video items. */
+/**
+ * The pipeline's steps in run order; branch runs only for a pull request, recording and video only
+ * for video items, localize only for a video in another language than recordings are written in.
+ */
 export const PIPELINE_STAGES = [
-  'profile', 'generate', 'validate', 'provision', 'activate', 'branch', 'deploy', 'verify', 'recording', 'video',
+  'profile', 'generate', 'validate', 'provision', 'activate', 'branch', 'deploy', 'verify', 'recording', 'localize', 'video',
 ] as const;
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
@@ -450,7 +466,9 @@ export async function runPipeline(
     let readDirs = [repoPath];
 
     let productApps = deps.discoverApps(repoPath);
-    let countryDir = countryAppDir(productApps, product, config.envLocalization);
+    // The language of the video decides the localization it is recorded on.
+    const localization = localizationFor(product, config.videoLocale, config.envLocalization);
+    let countryDir = countryAppDir(productApps, product, localization);
     if (!state.envId && !state.profileId) {
       enter('profile');
       try {
@@ -464,7 +482,7 @@ export async function runPipeline(
                 'set CONTINIA_ENV_PROFILE_ID to pin a profile',
             );
           }
-          const profile = await selectProfile(cli, required, config.envLocalization, (m) => log(`  ${m}`));
+          const profile = await selectProfile(cli, required, localization, (m) => log(`  ${m}`));
           log(`  ${product.repoDir} requires BC ${required}: using ${profile.description || profile.id} (${profile.id})`);
           state.profileId = profile.id;
         }
@@ -536,7 +554,7 @@ export async function runPipeline(
       brief = buildBrief(context, source);
       readDirs = [repoPath];
       productApps = deps.discoverApps(repoPath);
-      countryDir = countryAppDir(productApps, product, config.envLocalization);
+      countryDir = countryAppDir(productApps, product, localization);
       where = pathsBlock(config, product, repoPath, paths);
     }
 
@@ -654,7 +672,7 @@ export async function runPipeline(
           repoPath,
           product,
           apps: productApps,
-          localization: config.envLocalization,
+          localization,
           changedFiles,
           timeoutMs: config.branchDeployTimeoutMinutes * 60_000,
         },
@@ -683,7 +701,7 @@ export async function runPipeline(
         `- Environment id: ${state.envId}`,
         '- It is running and activated.',
         `- Publish banking-demo first: ${state.generate.needsBankingDemo ? 'yes' : 'no'}`,
-        `- Country app for localization '${config.envLocalization}': ${countryDir ?? 'none found'} (already installed)`,
+        `- Country app for localization '${localization}': ${countryDir ?? 'none found'} (already installed)`,
       ].join('\n\n');
       const run = await runAgentStage(
         config,
@@ -742,6 +760,31 @@ export async function runPipeline(
         state.recordingNotes = run.output.notes.map((note) => note.trim()).filter(Boolean);
         save();
       }
+      // H. Narration in the language of the video. The steps need nothing: they name pages and
+      // fields by AL name, and the recorder turns their values into the language itself.
+      const language = config.videoLocale;
+      if (language.toLowerCase() !== SOURCE_LANGUAGE.toLowerCase() && !(state.narrationLanguages ?? []).includes(language)) {
+        enter('localize');
+        const file = narrationFile(language);
+        const localizePrompt = [
+          brief,
+          '## Narration to put in another language',
+          `- Language: ${language}`,
+          `- Item folder: ${itemDir}`,
+          `- Read: ${join(itemDir, 'narration.yml')}, ${join(itemDir, 'recording.yml')} and the recording script ${paths.scriptPath}`,
+          `- Write: ${join(itemDir, file)}`,
+          `- What a page shows in ${language}: \`bun src/cli/index.ts symbols "${paths.ptePath}" "<page name>" --language ${language}\``,
+        ].filter(Boolean).join('\n\n');
+        const run = await runAgentStage(config, 'localize', ['invariants', 'localize'], localizePrompt, localizeOutputSchema, deps.stageDeps, readDirs);
+        if (!record(run)) return videoFailed(run.error);
+        if (run.output.status === 'failed') return videoFailed(run.output.errorMessage || 'localize stage failed without a message');
+        const problems = deps.checkLocalizedNarration(itemDir, language);
+        if (problems.length) return videoFailed(`${file} failed the check: ${problems.join('; ')}`);
+        state.narrationLanguages = [...(state.narrationLanguages ?? []), language];
+        const notes = run.output.notes.map((note) => note.trim()).filter(Boolean);
+        if (notes.length) state.recordingNotes = [...(state.recordingNotes ?? []), ...notes];
+        save();
+      }
       const reused = state.videoAttempted === true;
       state.videoAttempted = true;
       save();
@@ -753,6 +796,7 @@ export async function runPipeline(
         user: env.username,
         password: env.password,
         config,
+        symbolDirs: symbolDirsFor(paths.ptePath),
       });
       if (!video.ok) log(`  Video failed: ${video.error}`);
       const result = base();

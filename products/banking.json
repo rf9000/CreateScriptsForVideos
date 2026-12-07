@@ -9,6 +9,7 @@
   "mainAppId": "83461f48-dd16-49ea-b00c-e656830c640f",
   "localizationAppPattern": "banking-{cc}",
   "fallbackLocalization": "w1",
+  "languages": { "da-DK": "dk" },
   "dataAppIdentity": {
     "id": "6e549e35-d1b2-4878-a37a-a736c22f35bf",
     "name": "Continia Banking Internal Access",

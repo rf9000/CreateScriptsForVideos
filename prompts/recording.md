@@ -212,6 +212,15 @@ Rules:
 - Option and enum fields take the caption shown in their dropdown (e.g. `Fixed Amount`), never a
   number: BC's engine reads a number as a position in the dropdown, which is often not the enum
   ordinal. The symbols tool lists each enum field's captions.
+- **Write every value the English way; the same recording is played in other languages.** The
+  recorder turns values into what the video's language shows, and it reads only this form:
+  - an option or enum value: its English caption from the symbols tool;
+  - a number: a decimal point and no other signs (`1234.56`, never `1.234,56`);
+  - a date: month/day/year (`12/31/2026`) or year-month-day (`2026-12-31`). A date shortcut (`t`
+    for today) is an English word and fails on a client in another language: write a full date;
+  - a dialog: its English words, and its button as `Yes`, `No`, `OK` or `Cancel`.
+
+  Page, field, action and repeater names are AL names and are the same in every language.
 - Mind fields that are editable only for certain values (the symbols tool shows `[editable when:
   ...]`): set the controlling field first, in the same row, then the dependent one.
 - When the flow leaves Business Central (an action opens a pop-up on another site, such as a

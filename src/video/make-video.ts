@@ -5,6 +5,7 @@ import { recordDemo } from './recorder.ts';
 import type { RecordResult } from './recorder.ts';
 import { generateClips } from './narration.ts';
 import { composeVideo, writeSubtitles } from './compose.ts';
+import { localizeFromPackages } from './localize.ts';
 
 export type VideoResult = { ok: boolean; videoPath?: string; error?: string; failedStep?: number; steps?: RecordResult['steps'] };
 
@@ -13,9 +14,11 @@ export type MakeVideoDeps = {
   recordDemo: typeof recordDemo;
   writeSubtitles: typeof writeSubtitles;
   composeVideo: typeof composeVideo;
+  /** Absent: the recording is played as written. */
+  localize?: typeof localizeFromPackages;
 };
 
-const defaultDeps: MakeVideoDeps = { generateClips, recordDemo, writeSubtitles, composeVideo };
+const defaultDeps: MakeVideoDeps = { generateClips, recordDemo, writeSubtitles, composeVideo, localize: localizeFromPackages };
 
 /**
  * Failures of the connection to Business Central, not of the demo: the web client's socket closed
@@ -35,15 +38,26 @@ export function lostBeforeAnyChange(rec: Pick<RecordResult, 'ok' | 'failedStep' 
   return (rec.failedStep === undefined || rec.failedStep === 0) && TRANSPORT_FAILURE.test(rec.error);
 }
 
-/** Narrate, record and compose the demo for one item folder. Never throws. */
+/**
+ * Narrate, record and compose the demo for one item folder. Never throws.
+ *
+ * `symbolDirs`: the packages of the environment the video is recorded on. With them, a video in
+ * another language than the recording's gets its enum and option values in that language.
+ */
 export async function makeVideo(
-  input: { itemDir: string; url: string; user: string; password: string; config: AppConfig },
+  input: { itemDir: string; url: string; user: string; password: string; config: AppConfig; symbolDirs?: string[] },
   deps: MakeVideoDeps = defaultDeps,
 ): Promise<VideoResult> {
   try {
-    const { recording, hints, narration } = loadVideoInputs(input.itemDir);
-    const problems = lintRecording(recording);
+    const { recording: authored, hints: authoredHints, narration } = loadVideoInputs(input.itemDir, input.config.videoLocale);
+    const problems = lintRecording(authored);
     if (problems.length) return { ok: false, error: `recording.yml is not replayable: ${problems.join('; ')}` };
+    const language = input.config.videoLocale;
+    const localized = input.symbolDirs && deps.localize ? deps.localize(authored, input.symbolDirs, language) : undefined;
+    const recording = localized?.recording ?? authored;
+    const changes = localized?.changes ?? [];
+    const hints = localized?.hints ?? authoredHints;
+    for (const c of changes) console.log(`  ${language}: ${c.list === 'prepare' ? 'prepare ' : ''}step ${c.step} "${c.field}" takes "${c.to}" for "${c.from}"`);
 
     // Keep only narration for steps that exist.
     const valid = Object.fromEntries(Object.entries(narration).filter(([k]) => Number(k) < recording.steps.length));
@@ -55,6 +69,7 @@ export async function makeVideo(
 
     const record = () => deps.recordDemo({
       recording, hints, holds,
+      ...(localized ? { language } : {}),
       url: input.url, user: input.user, password: input.password,
       outDir: join(input.itemDir, 'video'),
       headed: input.config.videoHeaded,

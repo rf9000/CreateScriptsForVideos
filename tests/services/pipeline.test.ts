@@ -33,13 +33,14 @@ const outputs: Record<string, unknown> = {
   validate: { status: 'passed', blockers: [], warnings: ['val warning'] },
   deploy: { status: 'success', gaps: [] },
   recording: { status: 'success', notes: [] },
+  localize: { status: 'success', notes: [] },
 };
 
 /** Query fake that answers each stage from `byStage`, keyed by the stage prompt name. */
 function stageQuery(byStage: Record<string, unknown>, cost = 1) {
   return mock<QueryFn>(({ options }) => {
     const append = (options.systemPrompt as { append: string }).append;
-    const stage = ['generate', 'validate', 'deploy', 'recording'].find((s) => append.includes(`<${s}>`))!;
+    const stage = ['generate', 'validate', 'deploy', 'recording', 'localize'].find((s) => append.includes(`<${s}>`))!;
     return (async function* () {
       yield {
         type: 'result', subtype: 'success', is_error: false, result: '',
@@ -119,6 +120,7 @@ function makeDeps(opts: { cli?: ReturnType<typeof fakeCli>; query?: ReturnType<t
     alignActivationApp: mock(async (_cli: unknown, _envId: string, _ptePath: string): Promise<string | undefined> => '29.0.0.0'),
     makeVideo: mock(async () => ({ ok: true, videoPath: '/out/42/demo.mp4' }) as { ok: boolean; videoPath?: string; error?: string }),
     checkRecording: mock((_itemDir: string, _ptePath: string): string[] => []),
+    checkLocalizedNarration: mock((_itemDir: string, _language: string): string[] => []),
     discoverApps: mock((_repoPath: string) => [
       { dir: 'base-application', name: 'Continia Banking', dependencies: [], dependencyIds: {}, application: '29.0.0.0', platform: '29.0.0.0' },
       { dir: 'banking-dk', name: 'Continia Banking DK', dependencies: [], dependencyIds: {}, id: 'dk-app-id', application: '29.0.0.0' },
@@ -367,6 +369,35 @@ describe('runPipeline', () => {
     expect(videoInput.user).toBe('ADMIN');
     expect(result.status).toBe('success');
     expect(result.video).toEqual({ ok: true, path: '/out/42/demo.mp4' });
+  });
+
+  test('a video in another language: the narration is put in it after the recording stage, then recorded', async () => {
+    const notes = ['Page X shows "Setup" in English'];
+    const { deps, query, store } = makeDeps({ query: stageQuery({ ...outputs, localize: { status: 'success', notes } }) });
+    const config = { ...testConfig(), videoLocale: 'da-DK' };
+    const result = await runPipeline(config, context, { mode: 'video' }, deps);
+    const appendOf = (i: number) => (query.mock.calls[i]![0].options.systemPrompt as { append: string }).append;
+    expect(query).toHaveBeenCalledTimes(5);
+    expect(appendOf(3)).toContain('<recording>');
+    expect(appendOf(4)).toContain('<localize>');
+    const paths = itemPaths(config, 42);
+    const itemDir = join(paths.scriptPath, '..');
+    const prompt = query.mock.calls[4]![0].prompt;
+    expect(prompt).toContain('- Language: da-DK');
+    expect(prompt).toContain(`- Write: ${join(itemDir, 'narration.da-DK.yml')}`);
+    expect(prompt).toContain(`symbols "${paths.ptePath}" "<page name>" --language da-DK`);
+    expect(deps.checkLocalizedNarration).toHaveBeenCalledWith(itemDir, 'da-DK');
+    expect(deps.makeVideo).toHaveBeenCalledTimes(1);
+    expect(result.video).toEqual({ ok: true, path: '/out/42/demo.mp4', notes });
+    expect([...store.values()].pop()!.narrationLanguages).toEqual(['da-DK']);
+  });
+
+  test('a narration that does not speak at the same steps is not recorded', async () => {
+    const { deps } = makeDeps();
+    deps.checkLocalizedNarration.mockImplementation(() => ['narration.da-DK.yml has no text for step(s) 2']);
+    const result = await runPipeline({ ...testConfig(), videoLocale: 'da-DK' }, context, { mode: 'video' }, deps);
+    expect(deps.makeVideo).not.toHaveBeenCalled();
+    expect(result.video).toEqual({ ok: false, error: 'narration.da-DK.yml failed the check: narration.da-DK.yml has no text for step(s) 2' });
   });
 
   test('a recording that fails the symbol check is not recorded', async () => {

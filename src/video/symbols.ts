@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { strFromU8, unzipSync } from 'fflate';
-import type { Recording, StagingHints } from './recording.ts';
+import { localDate, localNumber } from './formats.ts';
+import type { Recording, RecordingStep, StagingHints } from './recording.ts';
+import { SOURCE_LANGUAGE } from './translations.ts';
 
 /**
  * Page names, field names, action names and repeaters exactly as Business
@@ -16,19 +18,53 @@ export type PageSymbols = {
   name: string;
   /** The page's own caption (its title on screen), when it sets one. */
   caption?: string;
+  /** Id of the table the page shows; a field without its own caption takes the table field's. */
+  sourceTable?: number;
   /** Field control name -> caption (when the page sets one) and its FastTab. */
   fields: Map<string, FieldSymbol>;
-  actions: Map<string, { caption?: string }>;
+  /** `owner`: the page extension that adds the action. */
+  actions: Map<string, { caption?: string; owner?: string }>;
   repeaters: Set<string>;
   /** Part control name -> the id of the page it shows (e.g. a wizard's list part). */
   parts: Map<string, number>;
 };
 
 /** A field control: caption, FastTab, the repeater it is a column of, data type (Enum/Option/...), and its Editable expression if any. */
-export type FieldSymbol = { caption?: string; group?: string; repeater?: string; type?: string; enumName?: string; editable?: string };
+export type FieldSymbol = {
+  caption?: string; group?: string; repeater?: string; type?: string; enumName?: string; editable?: string;
+  /** The FastTab's AL name, and the page extension that adds the FastTab; `group` is its caption. */
+  groupName?: string; groupOwner?: string;
+  /** The table field the control shows, from a plain `Rec."Field"` source expression. */
+  source?: string;
+  /** The page extension that adds the control. */
+  owner?: string;
+  /** An option field's value names, in dropdown order. */
+  optionMembers?: string[];
+  /** The control's own OptionCaption (comma list), when it sets one; else the table field's applies. */
+  optionCaption?: string;
+};
 
-/** Enum name (lower case) -> its values, for suggesting captions. */
-export type SymbolIndex = { pages: Map<string, PageSymbols>; enums: Map<string, Array<{ name: string; caption?: string }>> };
+/** A table field; `owner` is the table extension that adds it. */
+export type TableFieldSymbol = {
+  name: string; caption?: string; owner?: string;
+  /** An option field's value names and their captions (comma list), in dropdown order. */
+  optionMembers?: string[]; optionCaption?: string;
+};
+
+/** A table with its fields by lower-case name, table extensions merged in. */
+export type TableSymbols = { id: number; name: string; fields: Map<string, TableFieldSymbol> };
+
+/** An enum value; `owner` is the enum extension that adds it. */
+export type EnumValueSymbol = { name: string; caption?: string; owner?: string };
+
+export type SymbolIndex = {
+  pages: Map<string, PageSymbols>;
+  /** Enum name (lower case) -> its values, for suggesting captions. */
+  enums: Map<string, EnumValueSymbol[]>;
+  /** Enum name (lower case) -> the name as declared. */
+  enumNames: Map<string, string>;
+  tables: Map<number, TableSymbols>;
+};
 
 /** Actions BC generates itself; they are not declared in AL, so symbols don't list them. */
 export const BUILT_IN_ACTIONS = new Set(['Control_New', 'Control_Edit', 'Control_Delete', 'Control_View', 'Control_Refresh']);
@@ -40,8 +76,32 @@ const KIND_FIELD = 8;
 
 type Json = Record<string, any>;
 
-const captionOf = (node: Json): string | undefined =>
-  (node['Properties'] as Json[] | undefined)?.find((p) => p['Name'] === 'Caption')?.['Value'];
+const propertyOf = (node: Json, name: string): string | undefined =>
+  (node['Properties'] as Json[] | undefined)?.find((p) => p['Name'] === name)?.['Value'];
+
+const captionOf = (node: Json): string | undefined => propertyOf(node, 'Caption');
+
+/** Option value names and captions of a field or control, when it is an option. */
+function optionsOf(node: Json): { optionMembers?: string[]; optionCaption?: string } {
+  const members = node['TypeDefinition']?.['OptionMembers'];
+  const caption = propertyOf(node, 'OptionCaption');
+  return {
+    ...(Array.isArray(members) ? { optionMembers: members.map(String) } : {}),
+    ...(typeof caption === 'string' ? { optionCaption: caption } : {}),
+  };
+}
+
+/** A comma list of option captions as the values it names, by position. */
+export const splitOptions = (list: string): string[] => list.split(',').map((v) => v.trim());
+
+/** `Rec."Split By"` or `Rec.Code` -> the field name; anything else is not a plain table field. */
+export function sourceField(expr: string | undefined): string | undefined {
+  const m = /^\s*(?:Rec\.)?(?:"([^"]+)"|([A-Za-z_]\w*))\s*$/.exec(expr ?? '');
+  return m ? (m[1] ?? m[2]) : undefined;
+}
+
+/** TargetObject looks like "#<app hash>#Bank Account Card". */
+const targetName = (ext: Json) => String(ext['TargetObject'] ?? '').split('#').pop()!.toLowerCase();
 
 /** SymbolReference.json from a .app (NAVX header, then a zip). */
 export function readSymbolReference(app: Uint8Array): unknown {
@@ -66,29 +126,43 @@ function collect(ns: Json, key: string, out: Json[]): void {
   for (const child of (ns['Namespaces'] as Json[] | undefined) ?? []) collect(child, key, out);
 }
 
-function addControls(page: PageSymbols, controls: Json[] | undefined, group?: string, repeater?: string): void {
+type GroupRef = { name: string; owner?: string };
+
+function addControls(page: PageSymbols, controls: Json[] | undefined, group?: string, repeater?: string, owner?: string, groupRef?: GroupRef): void {
   for (const c of controls ?? []) {
     if (c['Kind'] === KIND_FIELD) {
-      const editable = (c['Properties'] as Json[] | undefined)?.find((p) => p['Name'] === 'Editable')?.['Value'];
+      const editable = propertyOf(c, 'Editable');
+      const source = sourceField(propertyOf(c, 'SourceExpression'));
       page.fields.set(c['Name'], {
         caption: captionOf(c), group,
+        ...(groupRef ? { groupName: groupRef.name, ...(groupRef.owner ? { groupOwner: groupRef.owner } : {}) } : {}),
         ...(repeater ? { repeater } : {}),
         type: c['TypeDefinition']?.['Name'], enumName: c['TypeDefinition']?.['Subtype']?.['Name'],
         ...(typeof editable === 'string' ? { editable } : {}),
+        ...(source ? { source } : {}),
+        ...(owner ? { owner } : {}),
+        ...optionsOf(c),
       });
     }
     if (c['Kind'] === KIND_REPEATER) page.repeaters.add(c['Name']);
     if (c['Kind'] === KIND_PART && typeof c['RelatedPagePartId']?.['Id'] === 'number') page.parts.set(c['Name'], c['RelatedPagePartId']['Id']);
     // The first group below the page root is the FastTab.
     const childGroup = group ?? (c['Kind'] === KIND_GROUP ? (captionOf(c) ?? c['Name']) : undefined);
-    addControls(page, c['Controls'], childGroup, c['Kind'] === KIND_REPEATER ? c['Name'] : repeater);
+    const childRef = groupRef ?? (group === undefined && c['Kind'] === KIND_GROUP ? { name: c['Name'], ...(owner ? { owner } : {}) } : undefined);
+    addControls(page, c['Controls'], childGroup, c['Kind'] === KIND_REPEATER ? c['Name'] : repeater, owner, childRef);
   }
 }
 
-function addActions(page: PageSymbols, actions: Json[] | undefined): void {
+function addActions(page: PageSymbols, actions: Json[] | undefined, owner?: string): void {
   for (const a of actions ?? []) {
-    if (a['Name']) page.actions.set(a['Name'], { caption: captionOf(a) });
-    addActions(page, a['Actions']);
+    if (a['Name']) page.actions.set(a['Name'], { caption: captionOf(a), ...(owner ? { owner } : {}) });
+    addActions(page, a['Actions'], owner);
+  }
+}
+
+function addTableFields(table: TableSymbols, fields: Json[] | undefined, owner?: string): void {
+  for (const f of fields ?? []) {
+    if (f['Name']) table.fields.set(String(f['Name']).toLowerCase(), { name: f['Name'], caption: captionOf(f), ...(owner ? { owner } : {}), ...optionsOf(f) });
   }
 }
 
@@ -96,38 +170,69 @@ function addActions(page: PageSymbols, actions: Json[] | undefined): void {
 export function buildIndex(refs: unknown[]): SymbolIndex {
   const pages = new Map<string, PageSymbols>();
   const enums: SymbolIndex['enums'] = new Map();
+  const enumNames: SymbolIndex['enumNames'] = new Map();
+  const tables: SymbolIndex['tables'] = new Map();
   const extensions: Json[] = [];
+  const enumExtensions: Json[] = [];
+  const tableExtensions: Json[] = [];
   for (const ref of refs as Json[]) {
     const enumTypes: Json[] = [];
     collect(ref, 'EnumTypes', enumTypes);
     for (const e of enumTypes) {
       enums.set(String(e['Name']).toLowerCase(), ((e['Values'] as Json[] | undefined) ?? []).map((v) => ({ name: v['Name'], caption: captionOf(v) })));
+      enumNames.set(String(e['Name']).toLowerCase(), e['Name']);
     }
+    collect(ref, 'EnumExtensionTypes', enumExtensions);
+    const foundTables: Json[] = [];
+    collect(ref, 'Tables', foundTables);
+    for (const t of foundTables) {
+      const table: TableSymbols = { id: t['Id'], name: t['Name'], fields: new Map() };
+      addTableFields(table, t['Fields']);
+      tables.set(table.id, table);
+    }
+    collect(ref, 'TableExtensions', tableExtensions);
     const found: Json[] = [];
     collect(ref, 'Pages', found);
     for (const p of found) {
-      const page: PageSymbols = { id: p['Id'], name: p['Name'], caption: captionOf(p), fields: new Map(), actions: new Map(), repeaters: new Set(), parts: new Map() };
+      const sourceTable = Number(propertyOf(p, 'SourceTable'));
+      const page: PageSymbols = {
+        id: p['Id'], name: p['Name'], caption: captionOf(p),
+        ...(Number.isInteger(sourceTable) && sourceTable > 0 ? { sourceTable } : {}),
+        fields: new Map(), actions: new Map(), repeaters: new Set(), parts: new Map(),
+      };
       addControls(page, p['Controls']);
       addActions(page, p['Actions']);
       pages.set(String(p['Name']).toLowerCase(), page);
     }
     collect(ref, 'PageExtensions', extensions);
   }
+  for (const ext of enumExtensions) {
+    const values = enums.get(targetName(ext));
+    for (const v of (ext['Values'] as Json[] | undefined) ?? []) values?.push({ name: v['Name'], caption: captionOf(v), owner: ext['Name'] });
+  }
+  const tablesByName = new Map([...tables.values()].map((t) => [t.name.toLowerCase(), t]));
+  for (const ext of tableExtensions) {
+    const table = tablesByName.get(targetName(ext));
+    if (table) addTableFields(table, ext['Fields'], ext['Name']);
+  }
   for (const ext of extensions) {
-    // TargetObject looks like "#<app hash>#Bank Account Card".
-    const target = String(ext['TargetObject'] ?? '').split('#').pop()!.toLowerCase();
-    const page = pages.get(target);
+    const page = pages.get(targetName(ext));
     if (!page) continue;
     for (const change of (ext['ControlChanges'] as Json[] | undefined) ?? []) {
       const anchor = String(change['Anchor'] ?? '');
-      const group = page.fields.get(anchor)?.group ?? anchor;
+      const beside = page.fields.get(anchor);
+      const group = beside?.group ?? anchor;
+      // Next to a field: that field's FastTab. Else the anchor is a FastTab of the page itself.
+      const groupRef: GroupRef | undefined = beside
+        ? (beside.groupName ? { name: beside.groupName, ...(beside.groupOwner ? { owner: beside.groupOwner } : {}) } : undefined)
+        : (anchor ? { name: anchor } : undefined);
       // Controls added to a repeater, or next to one of its columns, are columns of it too.
       const repeater = page.repeaters.has(anchor) ? anchor : page.fields.get(anchor)?.repeater;
-      addControls(page, change['Controls'], group || undefined, repeater);
+      addControls(page, change['Controls'], group || undefined, repeater, ext['Name'], groupRef);
     }
-    for (const change of (ext['ActionChanges'] as Json[] | undefined) ?? []) addActions(page, change['Actions']);
+    for (const change of (ext['ActionChanges'] as Json[] | undefined) ?? []) addActions(page, change['Actions'], ext['Name']);
   }
-  return { pages, enums };
+  return { pages, enums, enumNames, tables };
 }
 
 /** Index every .app in the given folders (missing folders are skipped). */
@@ -183,6 +288,22 @@ const hint = (s?: string) => (s ? ` (did you mean "${s}"?)` : '');
 export function editableWhen(expr: string): { field: string; value: string } | undefined {
   const m = /^\s*Rec\.(?:"([^"]+)"|(\w+))\s*=\s*Rec\.(?:"[^"]+"|\w+)::(?:"([^"]+)"|(\w+))\s*$/.exec(expr);
   return m ? { field: (m[1] ?? m[2])!, value: (m[3] ?? m[4])! } : undefined;
+}
+
+/**
+ * A number or date written another way than recordings write them: `1.234,56`, `31-12-2026`. A
+ * recording is played in several languages, and the recorder converts only the one known form.
+ */
+export function valueShapeProblem(type: string | undefined, value: unknown): string | undefined {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text === '') return undefined;
+  if ((type === 'Decimal' || type === 'Integer' || type === 'BigInteger') && /^-?[\d.,\s]*\d[\d.,\s]*$/.test(text) && localNumber(text, SOURCE_LANGUAGE) === undefined) {
+    return `is a number field; write the value with a decimal point and no other signs (1234.56), not "${text}"`;
+  }
+  if (type === 'Date' && /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(text) && localDate(text, SOURCE_LANGUAGE) === undefined) {
+    return `is a date field; write the date as month/day/year (12/31/2026) or year-month-day (2026-12-31), not "${text}"`;
+  }
+  return undefined;
 }
 
 const isNumberValue = (v: unknown) => typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v.trim()));
@@ -279,6 +400,10 @@ export function lintRecordingNames(rec: Recording, index: SymbolIndex): string[]
           const list = values?.map((v) => v.caption ?? v.name).filter(Boolean).join(', ');
           problems.push(`step ${i}: "${field}" is an ${symbol.type.toLowerCase()} field; give the caption shown in its dropdown, not ${step.value}${list ? ` (values: ${list})` : ''}`);
         }
+        // The recorder puts numbers and dates in the form of the video's region; it reads them
+        // only in the form recordings are written in.
+        const shape = valueShapeProblem(symbol.type, step.value);
+        if (shape) problems.push(`step ${i}: "${field}" ${shape}`);
         const rule = step.type === 'input' && symbol.editable ? editableWhen(symbol.editable) : undefined;
         const set = typed.get(page.name.toLowerCase())?.get(rule?.field ?? '');
         if (rule && set !== undefined && set.toLowerCase() !== rule.value.toLowerCase()) {
@@ -301,6 +426,24 @@ export function lintRecordingNames(rec: Recording, index: SymbolIndex): string[]
     }
   });
   return problems;
+}
+
+/**
+ * The page a step's target ends on (the part's page for a step inside a part) and the field it
+ * names, when the symbols know both.
+ */
+export function fieldOfStep(step: RecordingStep, index: SymbolIndex): { page: PageSymbols; field: string } | undefined {
+  const pageName = step.target?.find((t) => t['page'])?.['page'] as string | undefined;
+  const target = step.target?.find((t) => t['field']);
+  const field = target?.['field'] as string | undefined;
+  if (!pageName || !field || target?.['scope'] === 'filter') return undefined;
+  let page = index.pages.get(pageName.toLowerCase());
+  for (const t of step.target ?? []) {
+    const part = t['part'] as string | undefined;
+    const id = part ? page?.parts.get(part) : undefined;
+    if (id !== undefined) page = pageById(index, id);
+  }
+  return page?.fields.has(field) ? { page, field } : undefined;
 }
 
 /** FastTab of every field the recording touches, for the staging layer. */
@@ -340,8 +483,25 @@ export function findPages(index: SymbolIndex, query: string): PageSymbols[] {
     .slice(0, MAX_FOUND_PAGES);
 }
 
-/** A page's real names with captions, for the agent writing the recording. */
-export function describePage(index: SymbolIndex, name: string): string {
+/**
+ * What a page shows in another language, for `describePage`: each gives the text on screen, or
+ * undefined when it is the same as the source caption or not known. Built in captions.ts.
+ */
+export type LocalCaptions = {
+  language: string;
+  page: (page: PageSymbols) => string | undefined;
+  field: (page: PageSymbols, field: string) => string | undefined;
+  action: (page: PageSymbols, action: string) => string | undefined;
+  /** The dropdown values of an enum or option field, in dropdown order. */
+  values: (page: PageSymbols, field: string) => string[] | undefined;
+};
+
+/**
+ * A page's real names with captions, for the agent writing the recording. With `local`, each
+ * caption is followed by what the page shows in that language (`=> "..."`), for the agent that
+ * puts the narration in that language.
+ */
+export function describePage(index: SymbolIndex, name: string, local?: LocalCaptions): string {
   const page = index.pages.get(name.toLowerCase());
   if (!page) {
     const s = suggest(name, [...index.pages.values()].map((p) => ({ name: p.name })));
@@ -351,19 +511,23 @@ export function describePage(index: SymbolIndex, name: string): string {
     return `page "${name}" not found in the symbols${hint(s)}${list}`;
   }
   const q = (c?: string) => (c ? `  "${c}"` : '');
-  const lines = [`${page.name} (page ${page.id})${q(page.caption)}`];
+  const l = (c?: string) => (c ? `  => "${c}"` : '');
+  const lines = [`${page.name} (page ${page.id})${q(page.caption)}${l(local?.page(page))}`];
+  if (local) lines.push(`(=> "..." is what the page shows in ${local.language}; a caption without it is shown as written)`);
   for (const [p, id] of page.parts) lines.push(`part ${p}  -> ${pageById(index, id)?.name ?? `page ${id}`} (target it as {part: ${p}}, not as a page)`);
   for (const r of page.repeaters) lines.push(`repeater ${r}`);
   for (const [n, f] of page.fields) {
     const values = f.enumName ? index.enums.get(f.enumName.toLowerCase())?.map((v) => v.caption ?? v.name).join(' | ') : undefined;
+    const localValues = local?.values(page, n);
     lines.push(
-      `field ${n}${q(f.caption)}${f.group ? `  [FastTab: ${f.group}]` : ''}` +
+      `field ${n}${q(f.caption)}${l(local?.field(page, n))}${f.group ? `  [FastTab: ${f.group}]` : ''}` +
+        `${localValues ? `  [values in ${local!.language}: ${localValues.join(' | ')}]` : ''}` +
         `${values ? `  [values, give the caption: ${values}]` : f.type === 'Option' ? '  [option: give the caption]' : ''}` +
         `${f.editable ? `  [editable when: ${f.editable}]` : ''}` +
         `${f.repeater ? `  [column of repeater ${f.repeater}]` : ''}`,
     );
   }
-  for (const [n, a] of page.actions) lines.push(`action ${n}${q(a.caption)}`);
+  for (const [n, a] of page.actions) lines.push(`action ${n}${q(a.caption)}${l(local?.action(page, n))}`);
   lines.push(`built-in actions: ${[...BUILT_IN_ACTIONS].join(', ')}`);
   return lines.join('\n');
 }

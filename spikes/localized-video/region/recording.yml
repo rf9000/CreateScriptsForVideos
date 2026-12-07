@@ -1,0 +1,49 @@
+name: Spike - set the region of the user
+description: Open My Settings and pick the region from the list of languages, whose names are English on every client.
+start:
+  pageId: 9204
+steps:
+  - type: invoke
+    target:
+      - page: User Settings
+      - field: Region
+    invokeType: AssistEdit
+    description: Invoke <operation>Assist edit</operation> on <caption>Region</caption>
+  - type: page-shown
+    source:
+      page: Windows Languages
+    modal: true
+    runtimeId: p2
+    description: Page <caption>Available Languages</caption> was shown.
+  - type: set-current-row
+    target:
+      - page: Windows Languages
+        runtimeRef: p2
+      - repeater: Control2
+    targetRecord:
+      where:
+        value: Danish (Denmark)
+    description: Set current row in <caption>Control2</caption>
+  - type: invoke
+    target:
+      - page: Windows Languages
+        runtimeRef: p2
+    invokeType: LookupOk
+    description: Invoke <operation>Lookup OK</operation>
+  - type: page-closed
+    source:
+      page: Windows Languages
+    runtimeId: p2
+    description: Page <caption>Available Languages</caption> was closed.
+  - type: validate
+    target:
+      - page: User Settings
+      - field: Region
+    operation: "="
+    value: Danish (Denmark)
+    description: Validate <caption>Region</caption>
+  - type: invoke
+    target:
+      - page: User Settings
+    invokeType: LookupOk
+    description: Invoke <operation>OK</operation>

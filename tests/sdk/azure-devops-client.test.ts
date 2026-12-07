@@ -61,6 +61,7 @@ function mockConfig(): AppConfig {
       validate: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
       deploy: { model: 'claude-sonnet-4-6', maxTurns: 80, timeoutMinutes: 45 },
       recording: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
+      localize: { model: 'claude-sonnet-4-6', maxTurns: 60, timeoutMinutes: 30 },
     },
   };
 }

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { parse } from 'yaml';
+import { SOURCE_LANGUAGE } from './translations.ts';
 
 /** One step of a BC Page Scripting recording (only the fields we read are typed). */
 export type RecordingStep = {
@@ -206,7 +207,52 @@ export function decodeEntities(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-export function loadVideoInputs(dir: string): { recording: Recording; hints: StagingHints; narration: Narration } {
+/** The narration file of a language: `narration.yml` as written, `narration.<tag>.yml` for another language. */
+export function narrationFile(language?: string): string {
+  return language && language.toLowerCase() !== SOURCE_LANGUAGE.toLowerCase() ? `narration.${language}.yml` : 'narration.yml';
+}
+
+/** The narration texts of one file by step index; empty when the file is not there. */
+export function readNarration(path: string): Narration {
+  const narration: Narration = {};
+  if (!existsSync(path)) return narration;
+  const raw = (parse(readFileSync(path, 'utf-8')) as { steps?: Record<string, unknown> } | null)?.steps ?? {};
+  for (const [key, text] of Object.entries(raw)) {
+    const index = Number(key);
+    if (Number.isInteger(index) && typeof text === 'string' && text.trim()) narration[index] = text.trim();
+  }
+  return narration;
+}
+
+/**
+ * Problems of a narration in another language against the one it was made from: it must speak at
+ * exactly the same steps, or the voice and the picture no longer belong together. Empty = fine.
+ */
+export function checkLocalizedNarration(dir: string, language: string): string[] {
+  const file = narrationFile(language);
+  const source = readNarration(join(dir, 'narration.yml'));
+  if (Object.keys(source).length === 0) return [];
+  if (!existsSync(join(dir, file))) return [`${file} was not written`];
+  let local: Narration;
+  try {
+    local = readNarration(join(dir, file));
+  } catch (err) {
+    return [`${file} cannot be read: ${err instanceof Error ? err.message : String(err)}`];
+  }
+  const problems: string[] = [];
+  const missing = Object.keys(source).filter((k) => local[Number(k)] === undefined);
+  const extra = Object.keys(local).filter((k) => source[Number(k)] === undefined);
+  if (missing.length) problems.push(`${file} has no text for step(s) ${missing.join(', ')}`);
+  if (extra.length) problems.push(`${file} has text for step(s) ${extra.join(', ')} that narration.yml does not narrate`);
+  return problems;
+}
+
+/**
+ * `language`: the language of the video. Another language than recordings are written in reads its
+ * own narration file, and a narrated recording without that file is an error: an English voice on
+ * a Danish screen is not a video to deliver.
+ */
+export function loadVideoInputs(dir: string, language?: string): { recording: Recording; hints: StagingHints; narration: Narration } {
   const recordingPath = join(dir, 'recording.yml');
   if (!existsSync(recordingPath)) throw new Error(`recording.yml not found in ${dir}`);
   const recording = parse(readFileSync(recordingPath, 'utf-8')) as Recording;
@@ -218,14 +264,10 @@ export function loadVideoInputs(dir: string): { recording: Recording; hints: Sta
   const hintsPath = join(dir, 'recording.staging.yml');
   const hints = existsSync(hintsPath) ? ((parse(readFileSync(hintsPath, 'utf-8')) as StagingHints) ?? {}) : {};
 
-  const narration: Narration = {};
-  const narrationPath = join(dir, 'narration.yml');
-  if (existsSync(narrationPath)) {
-    const raw = (parse(readFileSync(narrationPath, 'utf-8')) as { steps?: Record<string, unknown> })?.steps ?? {};
-    for (const [key, text] of Object.entries(raw)) {
-      const index = Number(key);
-      if (Number.isInteger(index) && typeof text === 'string' && text.trim()) narration[index] = text.trim();
-    }
+  const file = narrationFile(language);
+  if (file !== 'narration.yml' && !existsSync(join(dir, file)) && Object.keys(readNarration(join(dir, 'narration.yml'))).length > 0) {
+    throw new Error(`${file} not found in ${dir}: the narration has not been put in ${language}`);
   }
+  const narration = readNarration(join(dir, file));
   return { recording, hints, narration: narrateFromFilter(narration, recording.steps ?? []) };
 }

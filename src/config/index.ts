@@ -57,6 +57,7 @@ const STAGE_DEFAULTS: Record<StageName, { maxTurns: number; timeoutMinutes: numb
   validate: { maxTurns: 60, timeoutMinutes: 30 },
   deploy: { maxTurns: 80, timeoutMinutes: 45 },
   recording: { maxTurns: 60, timeoutMinutes: 30 },
+  localize: { maxTurns: 40, timeoutMinutes: 20 },
 };
 
 function loadStageConfig(
@@ -164,6 +165,7 @@ export function loadConfig(
       validate: stage("validate"),
       deploy: stage("deploy"),
       recording: stage("recording"),
+      localize: stage("localize"),
     },
   };
 }

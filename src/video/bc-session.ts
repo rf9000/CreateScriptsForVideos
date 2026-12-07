@@ -202,6 +202,8 @@ export async function openSession(
     url: string; profile?: string; pageId?: number | string; user: string; password: string; videoDir: string;
     /** Runs on the start page off camera, before the video context opens (the recording's prepare steps). */
     prepare?: (page: Page) => Promise<void>;
+    /** Runs right after sign-in, off camera, before the start page is opened (a user setting to change). */
+    beforeStart?: (page: Page) => Promise<void>;
   },
 ): Promise<{ context: BrowserContext; page: Page; videoStartedAt: number }> {
   const start = startUrl(opts.url, opts.profile, opts.pageId);
@@ -218,6 +220,10 @@ export async function openSession(
   await awaitFrame(authPage);
   await dismissStartupDialogs(authPage);
   const landed = authPage.url();
+  if (opts.beforeStart) {
+    await opts.beforeStart(authPage);
+    await awaitFrame(authPage);
+  }
   // The login redirect drops the query, so the deep link goes back onto where it landed. Open
   // it once off camera too: questions the start page asks first (the Continia external-services
   // one) are answered here and stay answered, so the video starts on the page itself.

@@ -64,7 +64,7 @@ export interface AppConfig {
 }
 
 /** The pipeline stages that run an agent. */
-export type StageName = 'generate' | 'validate' | 'deploy' | 'recording';
+export type StageName = 'generate' | 'validate' | 'deploy' | 'recording' | 'localize';
 
 /** Model and limits for one agent stage. */
 export interface StageConfig {

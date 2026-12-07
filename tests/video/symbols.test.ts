@@ -59,7 +59,7 @@ describe('buildIndex', () => {
   test('indexes pages in nested namespaces with fields, actions, repeaters and FastTabs', () => {
     const card = index.pages.get('bank account card')!;
     expect(card.id).toBe(370);
-    expect(card.fields.get('IBAN')).toEqual({ caption: undefined, group: 'Transfer' });
+    expect(card.fields.get('IBAN')).toEqual({ caption: undefined, group: 'Transfer', groupName: 'Transfer' });
     expect(card.fields.get('No.')?.group).toBe('General');
     expect(index.pages.get('bank account list')!.repeaters.has('Control1')).toBe(true);
     expect(index.pages.get('business manager role center')!.actions.get('Bank Accounts')).toEqual({ caption: 'Bank Accounts' });
