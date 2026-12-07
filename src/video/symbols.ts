@@ -430,13 +430,14 @@ export function lintRecordingNames(rec: Recording, index: SymbolIndex): string[]
 
 /**
  * The page a step's target ends on (the part's page for a step inside a part) and the field it
- * names, when the symbols know both.
+ * names, when the symbols know both. A field in the filter pane is left out unless `filters` is
+ * set: it has no control on screen to stage, but its value is typed like any other.
  */
-export function fieldOfStep(step: RecordingStep, index: SymbolIndex): { page: PageSymbols; field: string } | undefined {
+export function fieldOfStep(step: RecordingStep, index: SymbolIndex, filters = false): { page: PageSymbols; field: string } | undefined {
   const pageName = step.target?.find((t) => t['page'])?.['page'] as string | undefined;
   const target = step.target?.find((t) => t['field']);
   const field = target?.['field'] as string | undefined;
-  if (!pageName || !field || target?.['scope'] === 'filter') return undefined;
+  if (!pageName || !field || (!filters && target?.['scope'] === 'filter')) return undefined;
   let page = index.pages.get(pageName.toLowerCase());
   for (const t of step.target ?? []) {
     const part = t['part'] as string | undefined;

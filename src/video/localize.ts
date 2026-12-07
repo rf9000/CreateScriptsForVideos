@@ -26,7 +26,9 @@ const NUMBER_TYPES = new Set(['Decimal', 'Integer', 'BigInteger']);
 function localizeSteps(steps: RecordingStep[], list: LocalizedValue['list'], index: SymbolIndex, translations: Translations, changes: LocalizedValue[]): RecordingStep[] {
   return steps.map((step, i) => {
     if (step.type !== 'input' && step.type !== 'validate') return step;
-    const at = fieldOfStep(step, index);
+    // A value typed into the filter pane too: a filter on an option column takes only the caption
+    // of the client's language, and finds no row with another.
+    const at = fieldOfStep(step, index, true);
     if (!at) return step;
     const type = at.page.fields.get(at.field)?.type ?? '';
     let to: string | undefined;

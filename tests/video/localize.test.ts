@@ -94,17 +94,20 @@ describe('localizeRecording', () => {
       { type: 'input', target: [card, { part: 'Lines' }, { page: 'Bank Lines' }, { repeater: 'Rows' }, { field: 'Line Type' }], value: 'Percentage' },
       { type: 'input', target: [card, { field: 'Tolerance Type', scope: 'filter' }], value: 'Amount' },
       { type: 'input', target: [card, { field: 'Tolerance Type' }], value: 'Beløb' },
+      { type: 'input', target: [card, { field: 'No.', scope: 'filter' }], value: 'Amount' },
     ],
   };
 
   test('turns enum and option values into the language, and nothing else', () => {
     const { recording, changes } = localizeRecording(rec, index, da);
-    expect(recording.steps.map((s) => s.value)).toEqual(['Amount', 'Beløb', 'Beløb', 'Procent', 'Amount', 'Beløb']);
+    // Step 4 types into the filter pane: an option column is filtered by the caption of the language.
+    expect(recording.steps.map((s) => s.value)).toEqual(['Amount', 'Beløb', 'Beløb', 'Procent', 'Beløb', 'Beløb', 'Amount']);
     expect(recording.prepare![0]!.value).toBe('Fast beløb');
     expect(changes).toEqual([
       { list: 'steps', step: 1, field: 'Tolerance Type', from: 'Amount', to: 'Beløb' },
       { list: 'steps', step: 2, field: 'Tolerance Type', from: 'Amount', to: 'Beløb' },
       { list: 'steps', step: 3, field: 'Line Type', from: 'Percentage', to: 'Procent' },
+      { list: 'steps', step: 4, field: 'Tolerance Type', from: 'Amount', to: 'Beløb' },
       { list: 'prepare', step: 0, field: 'Kind', from: 'Fixed Amount', to: 'Fast beløb' },
     ]);
   });
