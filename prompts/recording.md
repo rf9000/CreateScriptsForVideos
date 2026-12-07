@@ -253,6 +253,12 @@ Rules:
   flow links to, add `type: navigate` with `- page: <name from the symbols>`, then that page's
   `page-shown` with a new `runtimeId`, and go on from there. `start.pageId` is only the first page;
   "it needs another start page" is never a reason to leave a part out.
+  - `navigate` opens a page through Business Central's search, so it works only for a page that
+    is in the search. The symbols tool marks every other page `[not in search: cannot be opened
+    with navigate]`; the check rejects a `navigate` to one. To go back to a page that is still
+    open under the current one (the start page, a list you opened a card from), close the pages
+    above it: `close-page`, then its `page-closed`. To reach a page that is not open and not in
+    the search, open it the way a user does: from the page that links to it.
   - Close every modal page first (a wizard, a lookup, a dialog): BC does not navigate while one is
     open. The pages behind stay open; that is fine.
   - Narrate the `navigate` step with where the video goes next and why.

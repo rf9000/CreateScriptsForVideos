@@ -18,6 +18,11 @@ export type PageSymbols = {
   name: string;
   /** The page's own caption (its title on screen), when it sets one. */
   caption?: string;
+  /**
+   * The page is in Business Central's search (it sets UsageCategory). Only such a page can be
+   * opened by name with a `navigate` step; any other is reached from a page that links to it.
+   */
+  searchable?: boolean;
   /** Id of the table the page shows; a field without its own caption takes the table field's. */
   sourceTable?: number;
   /** Field control name -> caption (when the page sets one) and its FastTab. */
@@ -195,9 +200,11 @@ export function buildIndex(refs: unknown[]): SymbolIndex {
     collect(ref, 'Pages', found);
     for (const p of found) {
       const sourceTable = Number(propertyOf(p, 'SourceTable'));
+      const usage = propertyOf(p, 'UsageCategory');
       const page: PageSymbols = {
         id: p['Id'], name: p['Name'], caption: captionOf(p),
         ...(Number.isInteger(sourceTable) && sourceTable > 0 ? { sourceTable } : {}),
+        ...(usage !== undefined && usage !== '' && usage.toLowerCase() !== 'none' ? { searchable: true } : {}),
         fields: new Map(), actions: new Map(), repeaters: new Set(), parts: new Map(),
       };
       addControls(page, p['Controls']);
@@ -353,6 +360,16 @@ export function lintRecordingNames(rec: Recording, index: SymbolIndex): string[]
     if (!page) {
       problems.push(`step ${i}: page "${pageName}" not found in the symbols${hint(suggest(pageName, allPages))}`);
       return;
+    }
+    // `navigate` to a page by name goes through Business Central's search, which lists only the
+    // pages that set UsageCategory. For any other page the engine stays where it is and reports
+    // nothing; the next step then fails on the wrong page.
+    if (step.type === 'navigate' && step.target!.length === 1 && !page.searchable) {
+      problems.push(
+        `step ${i}: navigate cannot open "${page.name}": it is not in Business Central's search (no UsageCategory). ` +
+          `When it is still open under the current page, go back to it by closing the pages above it (close-page, then page-closed). ` +
+          `Otherwise open it the way a user does, from a page that links to it`,
+      );
     }
     for (const t of step.target ?? []) {
       const part = t['part'] as string | undefined;
@@ -513,7 +530,7 @@ export function describePage(index: SymbolIndex, name: string, local?: LocalCapt
   }
   const q = (c?: string) => (c ? `  "${c}"` : '');
   const l = (c?: string) => (c ? `  => "${c}"` : '');
-  const lines = [`${page.name} (page ${page.id})${q(page.caption)}${l(local?.page(page))}`];
+  const lines = [`${page.name} (page ${page.id})${q(page.caption)}${l(local?.page(page))}${page.searchable ? '' : '  [not in search: cannot be opened with navigate]'}`];
   if (local) lines.push(`(=> "..." is what the page shows in ${local.language}; a caption without it is shown as written)`);
   for (const [p, id] of page.parts) lines.push(`part ${p}  -> ${pageById(index, id)?.name ?? `page ${id}`} (target it as {part: ${p}}, not as a page)`);
   for (const r of page.repeaters) lines.push(`repeater ${r}`);

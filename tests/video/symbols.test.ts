@@ -324,3 +324,35 @@ test('describePage shows enum captions and Editable rules to the agent', () => {
   expect(text).toContain('field Split By  [values, give the caption: Charges | Interest | Search Text | Fixed Amount | Percentage]');
   expect(text).toContain('field Amount  [editable when: Rec."Split By" = Rec."Split By"::"Fixed Amount"]');
 });
+
+describe('navigate to a page by name', () => {
+  const props = (p: Record<string, string>) => Object.entries(p).map(([Name, Value]) => ({ Name, Value }));
+  const pages = buildIndex([{
+    Pages: [
+      { Id: 1, Name: 'Vendor List', Properties: props({ PageType: 'List', UsageCategory: 'Lists' }), Controls: [] },
+      { Id: 2, Name: 'Vendor Bank Account List', Properties: props({ PageType: 'List' }), Controls: [] },
+      { Id: 3, Name: 'Hidden List', Properties: props({ UsageCategory: 'None' }), Controls: [] },
+    ],
+  }]);
+  const rec = (page: string): Recording => ({
+    description: 'd',
+    steps: [{ type: 'navigate', target: [{ page }] }, { type: 'page-shown', source: { page }, runtimeId: 'p2' }],
+  });
+
+  test('a page in the search can be opened', () => {
+    expect(lintRecordingNames(rec('Vendor List'), pages)).toEqual([]);
+  });
+
+  test('a page that is not in the search is rejected, with the way to reach it', () => {
+    const problems = lintRecordingNames(rec('Vendor Bank Account List'), pages);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('step 0: navigate cannot open "Vendor Bank Account List"');
+    expect(problems[0]).toContain('close-page');
+    expect(lintRecordingNames(rec('Hidden List'), pages)).toHaveLength(1);
+  });
+
+  test('the symbols tool marks such a page', () => {
+    expect(describePage(pages, 'Vendor Bank Account List')).toContain('[not in search: cannot be opened with navigate]');
+    expect(describePage(pages, 'Vendor List')).not.toContain('not in search');
+  });
+});
