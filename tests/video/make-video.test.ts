@@ -39,6 +39,15 @@ const input = (dir: string, apiKey = 'sk') => ({
 });
 
 describe('makeVideo', () => {
+  test('gives the recorder the stored numbers of the recording as written', async () => {
+    const storedNumbers = mock((_rec: unknown, _dirs: string[]) => new Map([[3, 10]]));
+    const d = deps({ storedNumbers });
+    await makeVideo({ ...input(itemDir(goodRecording, 'steps:\n  0: Hi\n')), symbolDirs: ['/pkg'] }, d);
+    expect(storedNumbers.mock.calls[0]![1]).toEqual(['/pkg']);
+    const recArgs = (d.recordDemo as ReturnType<typeof mock>).mock.calls[0]![0] as { storedNumbers?: Map<number, number> };
+    expect(recArgs.storedNumbers?.get(3)).toBe(10);
+  });
+
   test('narrates, records with clip-length holds, composes', async () => {
     const d = deps();
     const r = await makeVideo(input(itemDir(goodRecording, 'steps:\n  0: Hi\n')), d);

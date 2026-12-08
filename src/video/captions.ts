@@ -71,6 +71,31 @@ export function localCaptions(index: SymbolIndex, translations: Translations): L
   };
 }
 
+/**
+ * The number an enum or option field stores for a value, given by its AL name or by its source
+ * caption (without case): the ordinal of an enum value, the position of an option. Undefined when
+ * the field is neither, or has no such value.
+ */
+export function fieldValueNumber(index: SymbolIndex, page: string | PageSymbols, field: string, value: string): number | undefined {
+  const p = findPage(index, page);
+  const control = p?.fields.get(field);
+  const wanted = value.trim().toLowerCase();
+  if (!p || !control || wanted === '') return undefined;
+  if (control.enumName) {
+    const values = index.enums.get(control.enumName.toLowerCase());
+    const v = values?.find((x) => x.name.toLowerCase() === wanted) ?? values?.find((x) => x.caption?.toLowerCase() === wanted);
+    return v?.ordinal;
+  }
+  const table = p.sourceTable === undefined ? undefined : index.tables.get(p.sourceTable);
+  const column = control.source ? table?.fields.get(control.source.toLowerCase()) : undefined;
+  const members = control.optionMembers ?? column?.optionMembers;
+  const sourceList = control.optionCaption ?? column?.optionCaption;
+  const captions = sourceList !== undefined ? splitOptions(sourceList) : undefined;
+  let at = (captions ?? []).findIndex((v) => v.toLowerCase() === wanted);
+  if (at < 0) at = (members ?? []).findIndex((v) => v.trim().toLowerCase() === wanted);
+  return at < 0 ? undefined : at;
+}
+
 /** The caption of the FastTab a field is on; undefined for a field outside every FastTab. */
 export function groupCaption(index: SymbolIndex, page: string | PageSymbols, field: string, translations?: Translations): Caption | undefined {
   const p = findPage(index, page);

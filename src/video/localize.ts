@@ -1,4 +1,4 @@
-import { fieldValueCaption, groupCaption } from './captions.ts';
+import { fieldValueCaption, fieldValueNumber, groupCaption } from './captions.ts';
 import { localDate, localNumber } from './formats.ts';
 import type { Recording, RecordingStep, StagingHints } from './recording.ts';
 import { fieldOfStep, loadSymbolIndex } from './symbols.ts';
@@ -64,6 +64,33 @@ export function localizeRecording(rec: Recording, index: SymbolIndex, translatio
   const recording: Recording = { ...rec, steps: localizeSteps(rec.steps, 'steps', index, translations, changes) };
   if (Array.isArray(rec.prepare)) recording.prepare = localizeSteps(rec.prepare, 'prepare', index, translations, changes);
   return { recording, changes };
+}
+
+/**
+ * For every step that checks an enum or option field: the number the field stores for the value
+ * the step expects. Business Central's engine reads some of these fields (a column that cannot be
+ * edited) as that number instead of the caption, in every language, and then reports a right value
+ * as wrong; the recorder checks such a step again with the number (a real number: the engine
+ * never finds a text equal to it).
+ */
+export function storedNumbers(rec: Recording, index: SymbolIndex): Map<number, number> {
+  const numbers = new Map<number, number>();
+  rec.steps.forEach((step, i) => {
+    if (step.type !== 'validate' || typeof step.value !== 'string') return;
+    const at = fieldOfStep(step, index);
+    const n = at ? fieldValueNumber(index, at.page, at.field, step.value) : undefined;
+    if (n !== undefined) numbers.set(i, n);
+  });
+  return numbers;
+}
+
+/** The same, with the symbols read from the packages in `dirs`. Empty when they cannot be read. */
+export function storedNumbersFromPackages(rec: Recording, dirs: string[]): Map<number, number> {
+  try {
+    return storedNumbers(rec, loadSymbolIndex(dirs));
+  } catch {
+    return new Map();
+  }
 }
 
 /**

@@ -60,7 +60,7 @@ export type TableFieldSymbol = {
 export type TableSymbols = { id: number; name: string; fields: Map<string, TableFieldSymbol> };
 
 /** An enum value; `owner` is the enum extension that adds it. */
-export type EnumValueSymbol = { name: string; caption?: string; owner?: string };
+export type EnumValueSymbol = { name: string; caption?: string; owner?: string; ordinal?: number };
 
 export type SymbolIndex = {
   pages: Map<string, PageSymbols>;
@@ -87,6 +87,12 @@ const propertyOf = (node: Json, name: string): string | undefined =>
 const captionOf = (node: Json): string | undefined => propertyOf(node, 'Caption');
 
 /** Option value names and captions of a field or control, when it is an option. */
+/** The number an enum value is stored as. The symbols leave out an ordinal of 0. */
+function ordinalOf(value: Json): { ordinal: number } {
+  const n = value['Ordinal'];
+  return { ordinal: typeof n === 'number' && Number.isInteger(n) ? n : 0 };
+}
+
 function optionsOf(node: Json): { optionMembers?: string[]; optionCaption?: string } {
   const members = node['TypeDefinition']?.['OptionMembers'];
   const caption = propertyOf(node, 'OptionCaption');
@@ -184,7 +190,7 @@ export function buildIndex(refs: unknown[]): SymbolIndex {
     const enumTypes: Json[] = [];
     collect(ref, 'EnumTypes', enumTypes);
     for (const e of enumTypes) {
-      enums.set(String(e['Name']).toLowerCase(), ((e['Values'] as Json[] | undefined) ?? []).map((v) => ({ name: v['Name'], caption: captionOf(v) })));
+      enums.set(String(e['Name']).toLowerCase(), ((e['Values'] as Json[] | undefined) ?? []).map((v) => ({ name: v['Name'], caption: captionOf(v), ...ordinalOf(v) })));
       enumNames.set(String(e['Name']).toLowerCase(), e['Name']);
     }
     collect(ref, 'EnumExtensionTypes', enumExtensions);
@@ -215,7 +221,7 @@ export function buildIndex(refs: unknown[]): SymbolIndex {
   }
   for (const ext of enumExtensions) {
     const values = enums.get(targetName(ext));
-    for (const v of (ext['Values'] as Json[] | undefined) ?? []) values?.push({ name: v['Name'], caption: captionOf(v), owner: ext['Name'] });
+    for (const v of (ext['Values'] as Json[] | undefined) ?? []) values?.push({ name: v['Name'], caption: captionOf(v), owner: ext['Name'], ...ordinalOf(v) });
   }
   const tablesByName = new Map([...tables.values()].map((t) => [t.name.toLowerCase(), t]));
   for (const ext of tableExtensions) {

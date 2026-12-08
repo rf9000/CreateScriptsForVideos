@@ -68,6 +68,11 @@ export type RecordOptions = {
    * in: the user's region is set to it off camera, and shown values are read by it.
    */
   language?: string;
+  /**
+   * Per step that checks an enum or option field: the number the field stores for the expected
+   * value (see localize.ts). A check that fails on the caption is made again with the number.
+   */
+  storedNumbers?: Map<number, number>;
 };
 
 export type RecordResult = {
@@ -394,6 +399,19 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           try {
             const result = await play(page, sliceFor(opts.recording, index));
             entry.error = errorText(result.error) ?? errorText(result.fileErrors);
+            // The engine reads some enum and option fields as the number they store. The same
+            // check with that number says whether the value is the expected one.
+            const stored = opts.storedNumbers?.get(index);
+            if (entry.error && step.type === 'validate' && stored !== undefined) {
+              const again = await play(page, { ...sliceFor(opts.recording, index), steps: [{ ...step, value: stored }] });
+              const second = errorText(again.error) ?? errorText(again.fileErrors);
+              if (!second) {
+                entry.staging.push(`value checked as its stored number ${stored}`);
+                delete entry.error;
+              } else {
+                entry.staging.push(`checked again as the stored number ${stored}: ${second}`);
+              }
+            }
           } catch (err) {
             entry.error = `recorder: ${String(err)}`;
           }

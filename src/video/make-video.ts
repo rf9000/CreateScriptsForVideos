@@ -5,7 +5,7 @@ import { recordDemo } from './recorder.ts';
 import type { RecordResult } from './recorder.ts';
 import { generateClips } from './narration.ts';
 import { composeVideo, writeSubtitles } from './compose.ts';
-import { localizeFromPackages } from './localize.ts';
+import { localizeFromPackages, storedNumbersFromPackages } from './localize.ts';
 
 export type VideoResult = { ok: boolean; videoPath?: string; error?: string; failedStep?: number; steps?: RecordResult['steps'] };
 
@@ -16,9 +16,10 @@ export type MakeVideoDeps = {
   composeVideo: typeof composeVideo;
   /** Absent: the recording is played as written. */
   localize?: typeof localizeFromPackages;
+  storedNumbers?: typeof storedNumbersFromPackages;
 };
 
-const defaultDeps: MakeVideoDeps = { generateClips, recordDemo, writeSubtitles, composeVideo, localize: localizeFromPackages };
+const defaultDeps: MakeVideoDeps = { generateClips, recordDemo, writeSubtitles, composeVideo, localize: localizeFromPackages, storedNumbers: storedNumbersFromPackages };
 
 /**
  * Failures of the connection to Business Central, not of the demo: the web client's socket closed
@@ -57,6 +58,8 @@ export async function makeVideo(
     const recording = localized?.recording ?? authored;
     const changes = localized?.changes ?? [];
     const hints = localized?.hints ?? authoredHints;
+    // From the recording as written: the numbers do not depend on the language.
+    const storedNumbers = input.symbolDirs && deps.storedNumbers ? deps.storedNumbers(authored, input.symbolDirs) : undefined;
     for (const c of changes) console.log(`  ${language}: ${c.list === 'prepare' ? 'prepare ' : ''}step ${c.step} "${c.field}" takes "${c.to}" for "${c.from}"`);
 
     // Keep only narration for steps that exist.
@@ -70,6 +73,7 @@ export async function makeVideo(
     const record = () => deps.recordDemo({
       recording, hints, holds,
       ...(localized ? { language } : {}),
+      ...(storedNumbers?.size ? { storedNumbers } : {}),
       url: input.url, user: input.user, password: input.password,
       outDir: join(input.itemDir, 'video'),
       headed: input.config.videoHeaded,

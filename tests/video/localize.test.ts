@@ -1,8 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 import { buildIndex } from '../../src/video/symbols.ts';
 import { xliffId, type Translations } from '../../src/video/translations.ts';
-import { fieldValueCaption } from '../../src/video/captions.ts';
-import { localizeHints, localizeRecording } from '../../src/video/localize.ts';
+import { fieldValueCaption, fieldValueNumber } from '../../src/video/captions.ts';
+import { localizeHints, localizeRecording, storedNumbers } from '../../src/video/localize.ts';
 import type { Recording } from '../../src/video/recording.ts';
 
 const props = (p: Record<string, string>) => Object.entries(p).map(([Name, Value]) => ({ Name, Value }));
@@ -40,7 +40,7 @@ const app = {
       ] }],
     },
   ],
-  EnumTypes: [{ Id: 1, Name: 'Kind', Values: [{ Name: 'FixedAmount', Properties: props({ Caption: 'Fixed Amount' }) }] }],
+  EnumTypes: [{ Id: 1, Name: 'Kind', Values: [{ Ordinal: 10, Name: 'FixedAmount', Properties: props({ Caption: 'Fixed Amount' }) }] }],
 };
 const index = buildIndex([app]);
 
@@ -53,6 +53,32 @@ const da: Translations = {
     [xliffId([['Enum', 'Kind'], ['EnumValue', 'FixedAmount']]), 'Fast beløb'],
   ]),
 };
+
+describe('the number a field stores for a value', () => {
+  test('an enum value has its ordinal, an option its position', () => {
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Kind', 'Fixed Amount')).toBe(10);
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Kind', 'fixedamount')).toBe(10);
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Tolerance Type', 'Amount')).toBe(1);
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Own', 'Sum')).toBe(1);
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Bare', 'Second')).toBe(2);
+  });
+
+  test('no number for another kind of field or an unknown value', () => {
+    expect(fieldValueNumber(index, 'Bank Account Card', 'No.', 'A')).toBeUndefined();
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Kind', 'Other')).toBeUndefined();
+    expect(fieldValueNumber(index, 'Bank Account Card', 'Tolerance Type', '')).toBeUndefined();
+  });
+
+  test('storedNumbers lists the checks of enum and option fields only', () => {
+    const rec: Recording = { description: 'd', steps: [
+      { type: 'input', target: [{ page: 'Bank Account Card' }, { field: 'Kind' }], value: 'Fixed Amount' },
+      { type: 'validate', target: [{ page: 'Bank Account Card' }, { field: 'Kind' }], value: 'Fixed Amount' },
+      { type: 'validate', target: [{ page: 'Bank Account Card' }, { field: 'No.' }], value: 'A' },
+      { type: 'validate', target: [{ page: 'Bank Account Card' }, { part: 'Lines' }, { repeater: 'Rows' }, { field: 'Line Type' }], value: 'Amount' },
+    ] };
+    expect([...storedNumbers(rec, index)]).toEqual([[1, 10], [3, 1]]);
+  });
+});
 
 describe('fieldValueCaption', () => {
   test('an option value is found by its place in the translated list', () => {
