@@ -81,6 +81,13 @@ and `outgoingCalls`. For each table the PTE inserts, confirm:
   also created by the PTE, since tests often reveal setup in unrelated tables that a relation trace
   misses.
 
+Also trace every action the script clicks and every field it fills for a request for a file from
+the presenter's computer (`UploadIntoStream(`, `Upload(`, or "File Management" `BLOBImport(` and `UploadFile(`) that runs with
+the data the PTE seeds. The video is recorded by a program that cannot choose a file, so such a
+step is a blocker. The fix is in `demo-spec-generator`, edge case "A step that takes a file from
+the presenter's computer": seed the rows the file would have given and use the entry point that
+works on stored rows.
+
 A missing related or setup record is a blocker until shown to be unneeded. The remedy is to create it
 in the PTE, or for baseline demo-company data to rely on `banking-demo`, never a presenter
 prerequisite.

@@ -31,6 +31,14 @@ seam, and the PTE answers the product's HTTP calls with canned data.
 - If the recording script opens a recipe's start page while `demoSeam` is false, the pipeline fails
   the item. Set `demoSeam` instead of working around it.
 
+### Flows that take a file
+
+A step that makes the presenter choose a file from their computer cannot be recorded. Trace the
+flow's code for such a step and, when there is one, follow the `demo-spec-generator` edge case
+"A step that takes a file from the presenter's computer": the PTE seeds the rows the file would
+have given, and the script uses the entry point that works on stored rows. Name the left-out file
+selection in `gaps`.
+
 Result fields:
 - `feature`: short feature name.
 - `needsBankingDemo`: true if the demo depends on baseline demo-company data from `banking-demo`

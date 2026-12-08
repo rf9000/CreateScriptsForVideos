@@ -229,6 +229,10 @@ Rules:
   bank's login), end the recording with the action that opens it. Nothing after it can be
   replayed. Narrate that step with what happens next, and say in `notes` where it stops. Such a
   recording needs no `validate` step after it.
+- An action or field that asks for a file from the computer (the code behind it reaches
+  `UploadIntoStream(`, `Upload(` or "File Management" `BLOBImport(`) cannot be replayed: there is no step that chooses a file. When
+  the recording script still has such a step, end the recording before it and say so in `notes`,
+  with the action's name. Don't invoke it: the open file selection stops every step after it.
 - Cover the whole flow up to that point: every step of the recording script that happens inside
   Business Central belongs in the recording. Don't stop early.
 - Add a `page-shown` step for every page that opens.

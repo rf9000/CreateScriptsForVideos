@@ -97,6 +97,31 @@ and any assumptions or gaps.
   state the condition that shows it.
 - **Long flows (more than about 15 steps):** split into parts at natural boundaries (setup vs. use,
   or one sub-feature per part) as `## Part N` sections in the same file, and note the split.
+- **A step that takes a file from the presenter's computer:** the video is recorded by a program
+  that cannot choose a file, and the pipeline has no file to give it. So the script never has a
+  step that opens the browser's file selection. Find such a step in the code, not in the caption:
+  trace every action the flow clicks and every field it fills (`OnAction`, `OnValidate`,
+  `OnAssistEdit` and the procedures they call) for `UploadIntoStream(`, `Upload(` and
+  `File.UploadIntoStream(`, and for a Microsoft procedure that asks on the caller's behalf
+  (codeunit "File Management": `BLOBImport(`, `BLOBImportWithFilter(`, `UploadFile(`). The request
+  is often several calls down, behind an interface: follow the calls until the code reads or
+  stores data. A code path that asks for a file only on some setup counts when the
+  demo data has that setup. When the flow has one, show the same result without the file:
+  1. Read what the code does with the file after the upload returns: which tables it fills, and
+     which procedure or action works on those rows afterwards.
+  2. Look for an entry point that starts from those rows. The tests of the feature in the
+     `*-test/` apps are the quickest way to it: a test cannot choose a file either, so it creates
+     the rows and invokes the action that works on them.
+  3. The PTE seeds the rows the file would have given (the orchestrator's Phase 2 and 3), and the
+     script uses that entry point. Example of the method: on the Bank Account Reconciliation page,
+     "Import and Match Bank Statement" asks for a file when the bank account takes manual files;
+     "Import Existing Bank Statement" reads statements that are already stored (tables
+     "CTS-PI Bank Transac. Header" and "CTS-PI Bank Transac. Line"), as the test codeunit
+     "CTS-PI Bank Stmt Import UI" shows.
+  4. When no entry point starts from stored rows, the PTE seeds the state after the import and the
+     script begins there. "Before you record" says the file is already imported.
+  5. Report the left-out file selection as a gap, with the action that would have opened it. A
+     "Say:" hint may tell the viewer that the file is normally chosen at this point.
 - **Uncertain menu structure:** when you can't tell whether a group renders as a submenu, give the
   full click path and add an italic note that it may need adjusting during recording.
 
