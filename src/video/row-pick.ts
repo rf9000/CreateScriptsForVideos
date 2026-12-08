@@ -3,7 +3,7 @@ import type { Frame, Locator, Page } from 'playwright';
 import { animateClick, glideCursor } from './cursor.ts';
 import { awaitFrame } from './bc-session.ts';
 import { SCROLLERS } from './staging.ts';
-import { whereValueOf } from './recording.ts';
+import { whereValuesOf } from './recording.ts';
 import type { RecordingStep } from './recording.ts';
 
 /**
@@ -48,30 +48,38 @@ export type Match = 'exact' | 'loose';
 const cellShows = (cell: string, value: string, match: Match = 'loose') =>
   match === 'exact' ? cell.trim() === value.trim() : norm(cell) === norm(value);
 const shows = (row: RowFact, value: string, match: Match = 'loose') => row.cells.some((c) => cellShows(c, value, match));
+/** The row shows every one of the values, each in a cell of its own or the same. */
+const showsAll = (row: RowFact, values: string[], match: Match = 'loose') => values.every((v) => shows(row, v, match));
+/** The values as they are named in a message. */
+const named = (values: string[]) => values.map((v) => `"${v}"`).join(' and ');
 
-/** The value a set-current-row step asks for, as text; undefined for a step the engine plays. */
-export function rowValueOf(step: RecordingStep): string | undefined {
+/** The values a set-current-row step asks for, as text; undefined for a step the engine plays. */
+export function rowValuesOf(step: RecordingStep): string[] | undefined {
   if (step.type !== 'set-current-row') return undefined;
   // A step with both forms is reported by lint; the engine plays (or rejects) it as before.
   const record = step['targetRecord'] as { relative?: unknown } | undefined;
   if (record?.relative !== undefined) return undefined;
-  return whereValueOf(step);
+  return whereValuesOf(step);
 }
 
 /**
- * Pure: which of the rows read shows the value, in any grid. A row matches when one of its cells
- * shows exactly the value, trimmed: a prefix is no match, and a number is compared as text ("10000"
- * does not match "10,000"). Rows that show the value in its own case win; the case is ignored only
- * when no row does. `rowsRead` is the count for the message.
+ * Pure: which of the rows read shows the values, in any grid. A row matches when it shows every
+ * value, each exactly in one of its cells, trimmed: a prefix is no match, and a number is compared
+ * as text ("10000" does not match "10,000"). Rows that show the values in their own case win; the
+ * case is ignored only when no row does. The cell clicked is the one that shows the first value.
+ * `rowsRead` is the count for the message.
  */
-export function chooseRow(rows: RowFact[], value: string, rowsRead = rows.length): RowChoice {
+export function chooseRow(rows: RowFact[], value: string | string[], rowsRead = rows.length): RowChoice {
+  const values = typeof value === 'string' ? [value] : value;
   const hitsFor = (match: Match) => rows
-    .map((r) => ({ r, cell: r.cells.findIndex((c) => cellShows(c, value, match)) }))
-    .filter((h) => h.cell >= 0);
+    .filter((r) => showsAll(r, values, match))
+    .map((r) => ({ r, cell: r.cells.findIndex((c) => cellShows(c, values[0]!, match)) }));
   const exact = hitsFor('exact');
   const hits = exact.length > 0 ? exact : hitsFor('loose');
-  if (hits.length === 0) return { ok: false, error: `row pick: no row shows "${value}" (${rowsRead} rows read)` };
-  if (hits.length > 1) return { ok: false, error: `row pick: ${hits.length} rows show "${value}"; name a value only one row has` };
+  if (hits.length === 0) return { ok: false, error: `row pick: no row shows ${named(values)} (${rowsRead} rows read)` };
+  if (hits.length > 1) {
+    return { ok: false, error: `row pick: ${hits.length} rows show ${named(values)}; name a value only one row has, or a list of values that only one row has together` };
+  }
   const { r, cell } = hits[0]!;
   return { ok: true, grid: r.grid, row: r.index, cell, current: r.current };
 }
@@ -79,11 +87,12 @@ export function chooseRow(rows: RowFact[], value: string, rowsRead = rows.length
 /** The first three non-empty cells, to name a row in a message. */
 const firstCells = (r: RowFact) => r.cells.map((c) => c.trim()).filter(Boolean).slice(0, 3).join('|');
 
-/** Pure: after the click, undefined when the current row of the matched grid shows the value, else the failure text. */
-export function confirmRow(rows: RowFact[], value: string, grid: number): string | undefined {
+/** Pure: after the click, undefined when the current row of the matched grid shows the values, else the failure text. */
+export function confirmRow(rows: RowFact[], value: string | string[], grid: number): string | undefined {
+  const values = typeof value === 'string' ? [value] : value;
   const current = rows.find((r) => r.grid === grid && r.current);
   if (!current) return 'row pick: no row is current after the click';
-  if (!shows(current, value)) return `row pick: the current row is "${firstCells(current)}", not "${value}"`;
+  if (!showsAll(current, values)) return `row pick: the current row is "${firstCells(current)}", not ${named(values)}`;
   return undefined;
 }
 
@@ -150,7 +159,8 @@ async function readAfterScroll(page: Page): Promise<{ tables: Locator; facts: Ro
 }
 
 /** Browser part: read, scroll when needed, click (unless the row is already current), confirm. */
-export async function pickRowByValue(page: Page, value: string, notes: string[]): Promise<RowPick> {
+export async function pickRowByValue(page: Page, value: string | string[], notes: string[]): Promise<RowPick> {
+  const values = typeof value === 'string' ? [value] : value;
   let cursor = false;
   try {
     // Rows read, by their grid and cells, for the count in the message (pages overlap after a scroll).
@@ -168,7 +178,7 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
     // The list is scanned for the value in its own case first, and without case only when the
     // whole list has no such row.
     for (const match of ['exact', 'loose'] as const) {
-      const found = (rows: RowFact[]) => rows.some((r) => shows(r, value, match));
+      const found = (rows: RowFact[]) => rows.some((r) => showsAll(r, values, match));
       if (found(read.facts) || read.facts.length === 0) break;
       if (match === 'loose') notes.push('no row shows the value in its own case; scanning again without case');
       // A list can open on any row (the "Set up Bank Account" list opens on its last), so the scan
@@ -200,13 +210,13 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
     // The scan stops at the first read with a match, and no earlier read had one, so checking this
     // read for a second match covers every row read so far. Rows further down the list, never
     // scrolled to, are not checked: a second row with the value there goes unnoticed.
-    const choice = chooseRow(read.facts, value, seen.size);
+    const choice = chooseRow(read.facts, values, seen.size);
     if (!choice.ok) return { error: choice.error, cursor };
 
     const cell = read.tables.nth(choice.grid).locator(ROWS).nth(choice.row).locator('td').nth(choice.cell);
     await cell.scrollIntoViewIfNeeded().catch(() => {});
     const box = await cell.boundingBox().catch(() => null);
-    if (!box) return { error: `row pick: the cell that shows "${value}" has no position on screen`, cursor };
+    if (!box) return { error: `row pick: the cell that shows "${values[0]}" has no position on screen`, cursor };
     // The cell that matched, at its right end: a link in the cell (a No. drill-down) sits at the left.
     const x = box.x + box.width - CLICK_INSET_PX;
     const y = box.y + box.height / 2;
@@ -227,7 +237,7 @@ export async function pickRowByValue(page: Page, value: string, notes: string[])
     for (let attempt = 1; ; attempt++) {
       const after = await readRows(await awaitFrame(page));
       notes.push(describeRead(`rows after the click ${attempt}`, after.facts));
-      const problem = confirmRow(after.facts, value, choice.grid);
+      const problem = confirmRow(after.facts, values, choice.grid);
       if (!problem || Date.now() - confirmStart >= CONFIRM_LIMIT_MS) return { error: problem, cursor };
       await page.waitForTimeout(CONFIRM_INTERVAL_MS);
     }

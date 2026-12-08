@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { chooseRow, confirmRow, rowValueOf } from '../../src/video/row-pick.ts';
+import { chooseRow, confirmRow, rowValuesOf } from '../../src/video/row-pick.ts';
 import type { RowFact } from '../../src/video/row-pick.ts';
 
 const rows: RowFact[] = [
@@ -53,7 +53,7 @@ describe('chooseRow', () => {
   });
 
   test('two rows with the value fail instead of a guess', () => {
-    expect(chooseRow(rows, 'World Wide Bank')).toEqual({ ok: false, error: 'row pick: 2 rows show "World Wide Bank"; name a value only one row has' });
+    expect(chooseRow(rows, 'World Wide Bank')).toEqual({ ok: false, error: 'row pick: 2 rows show "World Wide Bank"; name a value only one row has, or a list of values that only one row has together' });
   });
 
   test('the count in the message is the number of rows read while scrolling', () => {
@@ -70,7 +70,7 @@ describe('chooseRow', () => {
 
   test('a value that rows of two grids show is ambiguous', () => {
     const both: RowFact[] = [...twoGrids, { grid: 0, index: 2, current: false, cells: ['PONTO-NEW', 'Ponto'] }];
-    expect(chooseRow(both, 'PONTO-NEW')).toEqual({ ok: false, error: 'row pick: 2 rows show "PONTO-NEW"; name a value only one row has' });
+    expect(chooseRow(both, 'PONTO-NEW')).toEqual({ ok: false, error: 'row pick: 2 rows show "PONTO-NEW"; name a value only one row has, or a list of values that only one row has together' });
   });
 });
 
@@ -100,16 +100,48 @@ describe('confirmRow', () => {
   });
 });
 
+describe('a row named by several values', () => {
+  const row = (index: number, cells: string[], current = false) => ({ grid: 0, index, current, cells });
+  const rows = [row(0, ['BANK-A', 'Camt.053', 'Account Statement'], true), row(1, ['BANK-A', 'MT940', 'Account Statement'])];
+
+  test('one value that two rows show is refused, with the way out', () => {
+    const choice = chooseRow(rows, 'Account Statement');
+    expect(choice.ok).toBe(false);
+    if (!choice.ok) expect(choice.error).toContain('a list of values that only one row has together');
+  });
+
+  test('the row that shows all the values is chosen, at the cell of the first value', () => {
+    expect(chooseRow(rows, ['Account Statement', 'MT940'])).toEqual({ ok: true, grid: 0, row: 1, cell: 2, current: false });
+  });
+
+  test('a row that shows only some of the values is no match', () => {
+    const choice = chooseRow(rows, ['Account Statement', 'BAI2']);
+    expect(choice.ok).toBe(false);
+    if (!choice.ok) expect(choice.error).toBe('row pick: no row shows "Account Statement" and "BAI2" (2 rows read)');
+  });
+
+  test('the current row is confirmed against all the values', () => {
+    expect(confirmRow(rows, ['Account Statement', 'Camt.053'], 0)).toBeUndefined();
+    expect(confirmRow(rows, ['Account Statement', 'MT940'], 0)).toContain('not "Account Statement" and "MT940"');
+  });
+
+  test('a list in the step is read as the values; a list with a blank is none', () => {
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: ['Account Statement', 'MT940'] } } })).toEqual(['Account Statement', 'MT940']);
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: ['Account Statement', ' '] } } })).toBeUndefined();
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: [] } } })).toBeUndefined();
+  });
+});
+
 describe('rowValueOf', () => {
   test('reads the value form and leaves the relative form to the engine', () => {
-    expect(rowValueOf({ type: 'set-current-row', targetRecord: { where: { value: 'PONTO-NEW' } } })).toBe('PONTO-NEW');
-    expect(rowValueOf({ type: 'set-current-row', targetRecord: { where: { value: 10000 } } })).toBe('10000');
-    expect(rowValueOf({ type: 'set-current-row', targetRecord: { relative: 1 } })).toBeUndefined();
-    expect(rowValueOf({ type: 'input', targetRecord: { where: { value: 'x' } } })).toBeUndefined();
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: 'PONTO-NEW' } } })).toEqual(['PONTO-NEW']);
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: 10000 } } })).toEqual(['10000']);
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { relative: 1 } })).toBeUndefined();
+    expect(rowValuesOf({ type: 'input', targetRecord: { where: { value: 'x' } } })).toBeUndefined();
   });
 
   test('an empty value or a step that also has relative is not picked by the recorder', () => {
-    expect(rowValueOf({ type: 'set-current-row', targetRecord: { where: { value: '  ' } } })).toBeUndefined();
-    expect(rowValueOf({ type: 'set-current-row', targetRecord: { relative: 1, where: { value: 'PONTO-NEW' } } })).toBeUndefined();
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: '  ' } } })).toBeUndefined();
+    expect(rowValuesOf({ type: 'set-current-row', targetRecord: { relative: 1, where: { value: 'PONTO-NEW' } } })).toBeUndefined();
   });
 });
