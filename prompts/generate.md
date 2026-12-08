@@ -33,11 +33,16 @@ seam, and the PTE answers the product's HTTP calls with canned data.
 
 ### Flows that take a file
 
-A step that makes the presenter choose a file from their computer cannot be recorded. Trace the
-flow's code for such a step and, when there is one, follow the `demo-spec-generator` edge case
-"A step that takes a file from the presenter's computer": the PTE seeds the rows the file would
-have given, and the script uses the entry point that works on stored rows. Name the left-out file
-selection in `gaps`.
+A step that makes the presenter choose a file from their computer is found in the code, not in
+the caption. Trace the flow's code for such a step and, when there is one, follow the
+`demo-spec-generator` edge case "A step that takes a file from the presenter's computer".
+
+- The brief's section "Files attached to the work item" lists the file the step takes: the script
+  shows the real step and names the file, and the PTE answers the call the product makes with the
+  file (skill `demo-external-services`, "A call a subscriber can take over") with the file's own
+  rows. That is not a seam: `demoSeam` stays false.
+- No such file is listed: the PTE seeds the rows the file would have given, and the script uses
+  the entry point that works on stored rows. Name the left-out file selection in `gaps`.
 
 Result fields:
 - `feature`: short feature name.

@@ -1,6 +1,7 @@
 import { join } from 'path';
 import type { AppConfig } from '../types/index.ts';
-import { lintRecording, loadVideoInputs } from './recording.ts';
+import { lintRecording, loadVideoInputs, uploadedFiles } from './recording.ts';
+import { missingFiles } from './recording-check.ts';
 import { recordDemo } from './recorder.ts';
 import type { RecordResult } from './recorder.ts';
 import { generateClips } from './narration.ts';
@@ -52,6 +53,7 @@ export async function makeVideo(
   try {
     const { recording: authored, hints: authoredHints, narration } = loadVideoInputs(input.itemDir, input.config.videoLocale);
     const problems = lintRecording(authored);
+    problems.push(...missingFiles(input.itemDir, uploadedFiles(authored)));
     if (problems.length) return { ok: false, error: `recording.yml is not replayable: ${problems.join('; ')}` };
     const language = input.config.videoLocale;
     const localized = input.symbolDirs && deps.localize ? deps.localize(authored, input.symbolDirs, language) : undefined;

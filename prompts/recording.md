@@ -151,6 +151,10 @@ steps:
       - button: OK
     choose: Ship and Invoice            # caption of the option to pick
     description: Choose <caption>Ship and Invoice</caption>
+  - type: invoke                        # give a file when Business Central asks for one: no page, no runtimeRef
+    target:
+      - upload: statement.xml           # a file name from "Files attached to the work item"
+    description: Choose the file <value>statement.xml</value>
   - type: navigate                      # open another page by name, for a part that starts elsewhere
     target:
       - page: Vendor List
@@ -193,6 +197,12 @@ Rules:
 - After the record's card opens, `validate` a key field first (its `Code` or `No.`), before any
   `input`. A wrong record then stops the recording at once instead of being edited. The same goes
   for a row picked by value: `validate` its key field right after the pick.
+- A field that takes a record's key (a bank account number, a customer number, a code) is filled
+  with an `input` step and the key as its value, also when the script says to pick it from a list.
+  On such a field the web client opens a dropdown, and a dropdown is not a page: a `Lookup` step
+  followed by `page-shown` of the list page stops the recording. Use the `Lookup` shape only when
+  the field cannot be typed into, or when the script's step is about the page the lookup opens
+  (a setup list the viewer is meant to see).
 - `page-closed` only notes that a page went away; it closes nothing. A lookup closes with its
   `LookupOk`. Any other page you leave (a card, before the next step on its list) needs a
   `close-page` step first, then its `page-closed`. Without it the card stays open and the next
@@ -205,7 +215,9 @@ Rules:
 - `set-current-row` with `relative` is only for rows the recording itself created, such as the
   lines of a document it just made. Every other list part, a wizard's list included, is picked by
   value: `targetRecord: where: value: <text>`. The value is the row's key (`No.`, `Code`), and
-  only that row shows it. Quote a value that looks like a number or a boolean (`value: "0010"`):
+  only that row shows it. When no single value tells the row apart (the list's key has several
+  fields, and the rows share the first), give a list of the values that only this row shows
+  together: `value: [<text>, <text>]`. The first is the cell the cursor points at. Quote a value that looks like a number or a boolean (`value: "0010"`):
   the recorder compares text. A list part can open on any row (the "Set up Bank Account" list opens
   on its last), so a count from the current row is a guess. Give a step either `relative` or
   `where`, never both. Say in `notes` which row you meant.
@@ -229,10 +241,19 @@ Rules:
   bank's login), end the recording with the action that opens it. Nothing after it can be
   replayed. Narrate that step with what happens next, and say in `notes` where it stops. Such a
   recording needs no `validate` step after it.
-- An action or field that asks for a file from the computer (the code behind it reaches
-  `UploadIntoStream(`, `Upload(` or "File Management" `BLOBImport(`) cannot be replayed: there is no step that chooses a file. When
-  the recording script still has such a step, end the recording before it and say so in `notes`,
-  with the action's name. Don't invoke it: the open file selection stops every step after it.
+- **A file Business Central asks for gets an upload step.** An action or field asks for a file from
+  the computer when the code behind it reaches `UploadIntoStream(`, `Upload(` or "File Management"
+  `BLOBImport(`. The web client then shows its own upload dialog; it is not a page and gets no
+  `page-shown`.
+  - Shape (above): `type: invoke` with the one target `- upload: <file name>`, right after the
+    `invoke` step that asks (the action, or the field's assist button). Nothing may come between.
+  - The file name is one from the brief's "Files attached to the work item", without a folder. The
+    check rejects any other name. Narrate the step with which file is chosen and what it holds.
+  - What Business Central does with the file comes next as usual: a dialog step for a question it
+    asks, a `page-shown` for a page it opens.
+  - When the brief lists no file for it, there is nothing to give. Don't invoke the step that asks:
+    the open upload dialog stops every step after it. End the recording before it and say so in
+    `notes`, with the action's name.
 - Cover the whole flow up to that point: every step of the recording script that happens inside
   Business Central belongs in the recording. Don't stop early.
 - Add a `page-shown` step for every page that opens.

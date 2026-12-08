@@ -45,9 +45,10 @@ Follow `references/data-research-strategy.md`. In outline:
    "CTS-CB Feature Mgt.", or a wrapper such as `EnsureFeatureEnabled`) stops the flow with
    "<feature> is not yet available" until the feature is enabled in Continia Feature Management.
    Note the feature code; Phase 3 says how the PTE enables it. A request for a file from the
-   presenter's computer (`UploadIntoStream(`, `Upload(`, "File Management" `BLOBImport(`) is another: the recording cannot answer
-   it. Follow `demo-spec-generator`, edge case "A step that takes a file from the presenter's
-   computer", and plan the rows the file would have given as data the PTE seeds.
+   presenter's computer (`UploadIntoStream(`, `Upload(`, "File Management" `BLOBImport(`) is
+   another. Follow `demo-spec-generator`, edge case "A step that takes a file from the presenter's
+   computer": with the file attached to the work item the video shows the upload and the PTE
+   answers the call the file leads to; without it the PTE seeds the rows the file would have given.
 5. Mine the `*-test/` apps: Library `Create*()` procedures are compiler- and runtime-validated
    field references, and Given-When-Then test methods map onto demo setup, action, and result.
 6. Topologically sort the tables so dependencies are created first.

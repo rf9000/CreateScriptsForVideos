@@ -53,15 +53,24 @@ type TargetRecord = { relative?: unknown; where?: { value?: unknown } };
 const targetRecordOf = (step: RecordingStep): TargetRecord | undefined =>
   typeof step['targetRecord'] === 'object' && step['targetRecord'] !== null ? (step['targetRecord'] as TargetRecord) : undefined;
 
-/**
- * `targetRecord.where.value` as text: a non-empty string (trimmed) or a number, else undefined.
- * A number is turned into text as written (10000 -> "10000") and later compared as text.
- */
-export function whereValueOf(step: RecordingStep): string | undefined {
-  const value = targetRecordOf(step)?.where?.value;
+/** One value as text: a non-empty string (trimmed) or a number (10000 -> "10000"), else undefined. */
+function valueText(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   if (typeof value === 'string' && value.trim() !== '') return value.trim();
   return undefined;
+}
+
+/**
+ * `targetRecord.where.value` as the texts the row must show: one value, or a list of values for a
+ * row that no single value tells apart (a list whose key has several fields). Each is a non-empty
+ * string or a number, later compared as text. Undefined when there is none or one of them is not a value.
+ */
+export function whereValuesOf(step: RecordingStep): string[] | undefined {
+  const value = targetRecordOf(step)?.where?.value;
+  const list = Array.isArray(value) ? value : [value];
+  const texts = list.map(valueText);
+  if (texts.length === 0 || texts.some((t) => t === undefined)) return undefined;
+  return texts as string[];
 }
 
 /**
@@ -107,11 +116,43 @@ function dialogStepProblem(step: RecordingStep): string | undefined {
   return undefined;
 }
 
+/** The folder, in the item folder, of the files a recording may give to Business Central. */
+export const FILES_DIR = 'files';
+
+const namesUpload = (step: RecordingStep): boolean => (step.target ?? []).some((t) => 'upload' in t);
+
+/**
+ * A step that gives a file when Business Central asks for one from the computer. It follows the
+ * step that asks (an action, an assist button); the recorder gives the file to the web client's
+ * upload dialog (see upload.ts). The file is named without a folder: it lies in the item's
+ * `files` folder.
+ */
+export function uploadStepOf(step: RecordingStep): { file: string } | undefined {
+  if (!namesUpload(step) || uploadStepProblem(step)) return undefined;
+  return { file: text(step.target![0]!['upload'])! };
+}
+
+function uploadStepProblem(step: RecordingStep): string | undefined {
+  const shape = 'an upload step is `type: invoke` with target [{upload: <file name>}]';
+  const target = step.target ?? [];
+  if (step.type !== 'invoke' || target.length !== 1) return shape;
+  const file = text(target[0]!['upload']);
+  if (file === undefined) return shape;
+  if (/[\\/]/.test(file) || file === '.' || file === '..') return `${shape}; "${file}" must be a file name without a folder (the file lies in the item's ${FILES_DIR} folder)`;
+  if (Object.keys(target[0]!).length !== 1) return `${shape}; it takes no page and no runtimeRef`;
+  return undefined;
+}
+
+/** The files the recording's upload steps give, in step order. */
+export function uploadedFiles(rec: Recording): string[] {
+  return rec.steps.map((s) => uploadStepOf(s)?.file).filter((f): f is string => f !== undefined);
+}
+
 /** A set-current-row step names its row by count (`relative`) or by a value it shows (`where`). */
 function rowStepProblem(step: RecordingStep): string | undefined {
   const record = targetRecordOf(step);
   if (record?.relative !== undefined && record.where !== undefined) return 'set-current-row has both relative and where; use one';
-  if (typeof record?.relative !== 'number' && whereValueOf(step) === undefined) {
+  if (typeof record?.relative !== 'number' && whereValuesOf(step) === undefined) {
     return 'set-current-row needs targetRecord.relative or targetRecord.where.value';
   }
   return undefined;
@@ -144,6 +185,16 @@ function lintSteps(steps: RecordingStep[], label: string): string[] {
     if (namesDialog(step)) {
       const problem = dialogStepProblem(step);
       if (problem) problems.push(`${label} ${i}: ${problem}`);
+    }
+    if (namesUpload(step)) {
+      const problem = uploadStepProblem(step);
+      if (problem) problems.push(`${label} ${i}: ${problem}`);
+      // The step before it must be the one that asks for the file: nothing else can come between.
+      else if (i === 0 || steps[i - 1]!.type !== 'invoke' || namesDialog(steps[i - 1]!) || namesUpload(steps[i - 1]!)) {
+        problems.push(`${label} ${i}: an upload step comes right after the invoke step that asks for the file (the action or the assist button)`);
+      }
+      // The steps before the video run without the recorder's own steps.
+      if (label !== 'step') problems.push(`${label} ${i}: a file cannot be given in the prepare steps`);
     }
     for (const t of step.target ?? []) {
       const ref = t['runtimeRef'];

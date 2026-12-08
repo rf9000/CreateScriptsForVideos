@@ -97,6 +97,7 @@ function makeDeps(overrides: Partial<ProcessorDeps> = {}): ProcessorDeps {
     trackJob: mock(() => {}),
     repoExists: mock(() => true),
     fetchItem: mock(async () => mockWorkItem({ relations: [] })),
+    fetchFiles: mock(async (_config: unknown, _id: number, _relations: unknown, dir: string) => ({ dir, names: [] as string[], notes: [] as string[] })),
     selectSource: mock(async () => ({ notes: [] })),
     ...overrides,
   };
@@ -779,6 +780,24 @@ describe('processItem — pull request source', () => {
     const result = await processItem(mockConfig({ products }), mockWorkItem(), deps);
     expect(result.processed).toBe(true);
     expect(deps.fetchItem).not.toHaveBeenCalled();
+  });
+
+  test('the files attached to the item reach the pipeline with their folder', async () => {
+    const fetchFiles = mock(async (_config: unknown, _id: number, _relations: unknown, dir: string) => ({ dir, names: ['statement.xml'], notes: ['attachment "big.zip" was not used: it is larger than 10 MB'] }));
+    const deps = makeDeps({ fetchFiles });
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect(fetchFiles.mock.calls[0]![1]).toBe(42);
+    expect(fetchFiles.mock.calls[0]![2]).toBe(relations);
+    const context = calls(deps.runPipeline)[0]![1] as { files?: { dir: string; names: string[] } };
+    expect(context.files?.names).toEqual(['statement.xml']);
+    expect(context.files?.dir).toBe(fetchFiles.mock.calls[0]![3]);
+    expect(context.files?.dir.replace(/\\/g, '/')).toMatch(/\/42\/files$/);
+  });
+
+  test('an item without attached files has none in its context', async () => {
+    const deps = makeDeps();
+    await processItem(mockConfig(), mockWorkItem({ relations }), deps);
+    expect((calls(deps.runPipeline)[0]![1] as { files?: unknown }).files).toBeUndefined();
   });
 
   test('an item with relations is not fetched again', async () => {

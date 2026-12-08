@@ -6,9 +6,10 @@ import { animateClick, injectCursor } from './cursor.ts';
 import { dismissTeachingTips, expandPages, findTarget, stage, typeVisibly, visibility } from './staging.ts';
 import { awaitFrame, errorText, openSession, play } from './bc-session.ts';
 import type { PlayResult } from './bc-session.ts';
-import { pickRowByValue, rowValueOf } from './row-pick.ts';
+import { pickRowByValue, rowValuesOf } from './row-pick.ts';
 import { answerDialog, formsText, readForms } from './dialog.ts';
-import { dialogStepOf, prepareRecording } from './recording.ts';
+import { dialogStepOf, FILES_DIR, prepareRecording, uploadStepOf } from './recording.ts';
+import { giveFile } from './upload.ts';
 import { shownNumber } from './formats.ts';
 import { setRegion } from './region.ts';
 import { SOURCE_LANGUAGE } from './translations.ts';
@@ -73,6 +74,8 @@ export type RecordOptions = {
    * value (see localize.ts). A check that fails on the caption is made again with the number.
    */
   storedNumbers?: Map<number, number>;
+  /** The folder of the files the recording's upload steps give. Default: `files` beside the video folder. */
+  filesDir?: string;
 };
 
 export type RecordResult = {
@@ -328,11 +331,13 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           entry.editableWaitMs = Date.now() - t1;
         }
         // A row named by a value it shows is picked by the recorder (look, click), not by the engine.
-        const rowValue = rowValueOf(step);
+        const rowValue = rowValuesOf(step);
         // A Confirm, StrMenu or Message is answered by the recorder: it has no name the engine could be given.
         const dialog = dialogStepOf(step);
+        // A file Business Central asks for is given by the recorder: the engine has no step for it.
+        const upload = uploadStepOf(step);
         const tStaging = Date.now();
-        if (!passive && !dialog) {
+        if (!passive && !dialog && !upload) {
           // Staging only frames the shot; if it fails, the step still runs.
           await stageSafely(async () => {
             const tips = await dismissTeachingTips(frame);
@@ -394,7 +399,13 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           entry.error = answer.error;
           if (answer.cursor) entry.cursor = 'found';
         }
-        const enginePlaysStep = !committedByTyping && rowValue === undefined && !dialog;
+        if (upload) {
+          const filesDir = opts.filesDir ?? join(opts.outDir, '..', FILES_DIR);
+          const answer = await giveFile(page, join(filesDir, upload.file), upload.file, entry.staging, (nowMs) => waitBeforeClose(lastVisibleEndedAt, nowMs - videoStart));
+          entry.error = answer.error;
+          if (answer.cursor) entry.cursor = 'found';
+        }
+        const enginePlaysStep = !committedByTyping && rowValue === undefined && !dialog && !upload;
         if (enginePlaysStep) {
           try {
             const result = await play(page, sliceFor(opts.recording, index));

@@ -1,6 +1,6 @@
 ---
 name: demo-external-services
-description: Decides whether a Continia Banking demo flow needs canned answers from an outside party and, if it does, builds them. Use when a demo flow needs an answer from a bank, Ponto or a payment service provider, for example an onboarding or connection flow with consent, authentication, account list or activation calls.
+description: Decides whether a Continia Banking demo flow needs canned answers from an outside party and, if it does, builds them. Use when a demo flow needs an answer from a bank, Ponto or a payment service provider, for example an onboarding or connection flow with consent, authentication, account list or activation calls. Also use when a file the demo uploads is sent to Continia's file conversion.
 ---
 
 # Demo External Services
@@ -18,6 +18,27 @@ Set `demoSeam` to false when the outside call is not on the path the script show
 When `demoSeam` is true, also report `services` (the outside services whose answers are canned) and `recipes` (the names of the recipes you used, or an empty list).
 
 The pipeline checks one case itself. Every recipe names its start pages. If the recording script opens a recipe's start page and `demoSeam` is false, the item fails after generate.
+
+## A call a subscriber can take over (no seam)
+
+Look for this before you set `demoSeam`: it needs no build from source. Some outside calls are
+made by code that first raises an integration event with a `Handled` parameter. A subscriber in the
+PTE can then answer in place of the service, and the item stays a normal item (`demoSeam: false`).
+
+1. Read the procedure that makes the outside call on the path the script shows. Look for an event
+   it raises before the request is built, with `var Handled: Boolean`.
+2. Read what the caller does when `Handled` is true, and what the event hands the subscriber. The
+   best case is an interface that takes a response (`SetResponse`) plus the product's own response
+   handler: the subscriber gives a canned response and calls the handler, so the product fills its
+   tables itself. Otherwise the subscriber inserts the rows the handler would have inserted.
+3. Read how the response is parsed. The canned answer must have the shape that code reads.
+4. Answer only the call the demo shows: test the event's parameters, and leave `Handled` false
+   for every other call.
+5. Report the canned answer in `assumptions`, and name the service in `gaps` as answered by the PTE.
+
+Use this for a service that is Continia's own but gives a demo environment no usable answer. The
+known case is the file conversion a file upload leads to: `references/file-conversion.md`.
+When the call has no such event, and the flow cannot go on without the answer, use the seam.
 
 ## How the seam works
 

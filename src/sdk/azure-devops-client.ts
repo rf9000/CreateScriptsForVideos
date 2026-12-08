@@ -366,6 +366,26 @@ export async function linkAttachment(
   }, DEFAULT_RETRY_DELAYS, false);
 }
 
+/**
+ * The content of one work item attachment. `url` is the attachment's address as the work item's
+ * relation gives it; an address outside the organisation is refused, so the token goes nowhere else.
+ */
+export async function downloadAttachment(config: AppConfig, url: string): Promise<Uint8Array> {
+  if (!url.toLowerCase().startsWith(`${config.orgUrl.toLowerCase().replace(/\/+$/, '')}/`)) {
+    throw new Error('the attachment is not in this Azure DevOps organisation');
+  }
+  const address = `${url}${url.includes('?') ? '&' : '?'}api-version=7.1`;
+  const headers = { Authorization: 'Basic ' + Buffer.from(':' + config.pat).toString('base64'), Accept: 'application/octet-stream' };
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(address, { headers });
+    if (res.ok) return new Uint8Array(await res.arrayBuffer());
+    const retryable = res.status === 429 || res.status >= 500;
+    const delay = DEFAULT_RETRY_DELAYS[attempt];
+    if (!retryable || delay === undefined) throw new AzureDevOpsError(`Azure DevOps API error ${res.status} on an attachment`, res.status);
+    await new Promise((r) => setTimeout(r, delay));
+  }
+}
+
 interface PullRequestResponse {
   pullRequestId: number;
   status: string;

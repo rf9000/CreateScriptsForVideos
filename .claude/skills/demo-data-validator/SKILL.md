@@ -82,11 +82,17 @@ and `outgoingCalls`. For each table the PTE inserts, confirm:
   misses.
 
 Also trace every action the script clicks and every field it fills for a request for a file from
-the presenter's computer (`UploadIntoStream(`, `Upload(`, or "File Management" `BLOBImport(` and `UploadFile(`) that runs with
-the data the PTE seeds. The video is recorded by a program that cannot choose a file, so such a
-step is a blocker. The fix is in `demo-spec-generator`, edge case "A step that takes a file from
-the presenter's computer": seed the rows the file would have given and use the entry point that
-works on stored rows.
+the presenter's computer (`UploadIntoStream(`, `Upload(`, or "File Management" `BLOBImport(` and
+`UploadFile(`) that runs with the data the PTE seeds. The video is recorded by a program: it can
+give only a file the brief lists under "Files attached to the work item". These are blockers:
+- a step that asks for a file while the brief lists none for it. The fix is in
+  `demo-spec-generator`, edge case "A step that takes a file from the presenter's computer":
+  seed the rows the file would have given and use the entry point that works on stored rows;
+- a step that names a file the brief does not list, or a file the PTE or the script made up;
+- a "You'll see" value after the upload that the file does not hold, or a canned answer in the
+  PTE whose rows differ from the file's (account, dates, amounts, texts, balances);
+- an outside call the uploaded file leads to that the PTE does not answer
+  (`demo-external-services`, "A call a subscriber can take over").
 
 A missing related or setup record is a blocker until shown to be unneeded. The remedy is to create it
 in the PTE, or for baseline demo-company data to rely on `banking-demo`, never a presenter

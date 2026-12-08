@@ -25,6 +25,9 @@ import { selectProduct } from '../products/select.ts';
 import { selectSource, SourceError } from './source-ref.ts';
 import type { PrSource, SourceSelection } from './source-ref.ts';
 import type { WorkItemRelation } from '../types/index.ts';
+import { fetchItemFiles } from './item-files.ts';
+import type { ItemFiles } from './item-files.ts';
+import { itemFilesDir } from './pipeline.ts';
 
 export interface ProcessorDeps {
   fetchComments: (config: AppConfig, workItemId: number) => Promise<string[]>;
@@ -71,6 +74,11 @@ export interface ProcessorDeps {
     product: ProductProfile,
     relations: WorkItemRelation[] | undefined,
   ) => Promise<SourceSelection>;
+  /**
+   * Downloads the files attached to the item into `dir`. `relations`: the item's, when they were
+   * read already; otherwise the item is read for them. Never throws: a file that cannot be had is a note.
+   */
+  fetchFiles: (config: AppConfig, workItemId: number, relations: WorkItemRelation[] | undefined, dir: string) => Promise<ItemFiles>;
 }
 
 export const defaultProcessorDeps: ProcessorDeps = {
@@ -89,6 +97,14 @@ export const defaultProcessorDeps: ProcessorDeps = {
   repoExists: existsSync,
   fetchItem: sdk.getWorkItem,
   selectSource: (config, product, relations) => selectSource(config, product, relations),
+  fetchFiles: async (config, workItemId, relations, dir) => {
+    try {
+      const all = relations ?? (await sdk.getWorkItem(config, workItemId)).relations;
+      return await fetchItemFiles(config, all, dir, sdk.downloadAttachment);
+    } catch (err) {
+      return { dir, names: [], notes: [`the item's attachments could not be read: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`] };
+    }
+  },
   trackJob: (config, item, phase) => {
     const board = jobBoard(config.jobsPath);
     if (phase) board.enter(item.itemId, item.title, item.mode, phase, item.product, item.sourceRef);
@@ -430,6 +446,10 @@ async function runItem(
 
     const { comments, feedback } = splitComments(await deps.fetchComments(config, item.id));
 
+    const files = await deps.fetchFiles(config, item.id, relations, itemFilesDir(config, item.id));
+    for (const note of files.notes) log(`  Item #${item.id}: ${note}`);
+    if (files.names.length > 0) log(`  Item #${item.id}: attached file(s) ${files.names.join(', ')}`);
+
     const context: WorkItemContext = {
       itemId: item.id,
       itemTitle: title,
@@ -439,6 +459,7 @@ async function runItem(
       ...(feedback.length > 0 ? { feedback } : {}),
       ...(product ? { productKey: product.key } : {}),
       ...(selection.source ? { source: selection.source } : {}),
+      ...(files.names.length > 0 ? { files: { dir: files.dir, names: files.names } } : {}),
     };
 
     // A language the product has no localization for is a finished attempt, found before anything is spent.

@@ -13,7 +13,7 @@ import { makeVideo } from '../video/make-video.ts';
 import type { VideoResult } from '../video/make-video.ts';
 import { checkRecording, symbolDirsFor } from '../video/recording-check.ts';
 import { loadSymbolIndex } from '../video/symbols.ts';
-import { checkLocalizedNarration, narrationFile } from '../video/recording.ts';
+import { checkLocalizedNarration, FILES_DIR, narrationFile } from '../video/recording.ts';
 import { SOURCE_LANGUAGE } from '../video/translations.ts';
 import { enforcePteIdentity } from './pte-identity.ts';
 import type { AppIdentity, ProductProfile } from '../products/profile.ts';
@@ -55,6 +55,8 @@ export interface WorkItemContext {
   productKey?: string;
   /** Pull request to build the demo from. Absent = main. */
   source?: PrSource;
+  /** Files attached to the work item, downloaded into `dir`. Absent = none. */
+  files?: { dir: string; names: string[] };
 }
 
 export const generateOutputSchema = z.object({
@@ -268,6 +270,8 @@ export function buildBrief(context: WorkItemContext, source?: PrSource): string 
       lines.push('', `### Comment ${i + 1}`, comment);
     });
   }
+  const files = filesBlock(context.files);
+  if (files) lines.push('', files);
   const feedback = context.feedback ?? [];
   if (feedback.length > 0) {
     lines.push(
@@ -281,6 +285,28 @@ export function buildBrief(context: WorkItemContext, source?: PrSource): string 
     });
   }
   return lines.join('\n');
+}
+
+/** The folder of the files attached to an item (see item-files.ts). */
+export function itemFilesDir(config: AppConfig, itemId: number, language?: string): string {
+  return join(itemPaths(config, itemId, language).scriptPath, '..', FILES_DIR);
+}
+
+/**
+ * Tells the agent stages which files the work item carries. Such a file is what the recording
+ * can give when Business Central asks for a file from the computer.
+ */
+export function filesBlock(files: WorkItemContext['files']): string | undefined {
+  if (!files || files.names.length === 0) return undefined;
+  return [
+    '## Files attached to the work item',
+    `Folder: ${files.dir}`,
+    ...files.names.map((name) => `- ${name}`),
+    '',
+    'Read a file before you use it. When the flow asks the presenter for a file from the computer and one',
+    'of these is that file, the video can show the real step: the recording gives the file with an upload',
+    'step, named by its file name. Use only a file from this list; never write a file of your own here.',
+  ].join('\n');
 }
 
 /** Points the generate stage at the output a previous run left in the item folder. */
@@ -399,6 +425,8 @@ export function seedVariant(from: ItemPaths, to: ItemPaths): void {
   rmSync(join(to.ptePath, '..'), { recursive: true, force: true });
   mkdirSync(toDir, { recursive: true });
   cpSync(from.scriptPath, to.scriptPath);
+  // The files the recording gives are the same in every language.
+  if (existsSync(join(fromDir, FILES_DIR))) cpSync(join(fromDir, FILES_DIR), join(toDir, FILES_DIR), { recursive: true });
   for (const file of VARIANT_FILES) {
     if (existsSync(join(fromDir, file))) cpSync(join(fromDir, file), join(toDir, file));
   }
