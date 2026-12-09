@@ -418,6 +418,9 @@ const VARIANT_FILES = ['recording.yml', 'narration.yml', 'recording.staging.yml'
  * Copies the first run's output into a language's folder. The symbol packages are left behind:
  * they are the first environment's, and the language's own are downloaded when its PTE is deployed.
  */
+/** The folder that makes its parent a workspace root for the continia CLI. */
+export const WORKSPACE_MARKER = '.continia';
+
 export function seedVariant(from: ItemPaths, to: ItemPaths): void {
   const fromDir = join(from.scriptPath, '..');
   const toDir = join(to.scriptPath, '..');
@@ -434,6 +437,11 @@ export function seedVariant(from: ItemPaths, to: ItemPaths): void {
     recursive: true,
     filter: (source) => !/[\\/]\.alpackages([\\/]|$)/.test(source),
   });
+  // The continia CLI takes the nearest folder with a `.continia` folder, upwards, as the workspace
+  // root, and writes the symbol packages below that root. A language's folder lies inside the
+  // item's folder, which already is such a root: without one of its own, the language's packages
+  // land in the first run's PTE and the language's PTE has none (no captions in the language).
+  mkdirSync(join(to.ptePath, '..', WORKSPACE_MARKER), { recursive: true });
 }
 
 export async function runPipeline(

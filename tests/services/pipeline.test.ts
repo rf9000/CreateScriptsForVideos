@@ -1301,7 +1301,9 @@ describe('seedVariant', () => {
     seedVariant(from, to);
 
     const dir = join(root, '42', 'da-DK');
-    expect(readdirSync(dir).sort()).toEqual(['narration.yml', 'pte', 'recording-script.md', 'recording.yml']);
+    // `.continia` makes the language's folder a workspace root of its own for the continia CLI:
+    // its symbol packages must not land in the first run's PTE.
+    expect(readdirSync(dir).sort()).toEqual(['.continia', 'narration.yml', 'pte', 'recording-script.md', 'recording.yml']);
     expect(readdirSync(to.ptePath).sort()).toEqual(['app.json', 'src']);
     expect(readFileSync(join(to.ptePath, 'src', 'Install.Codeunit.al'), 'utf-8')).toBe('codeunit');
     // The first run's own files are untouched.
