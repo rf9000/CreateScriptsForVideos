@@ -1,8 +1,9 @@
 import { fieldValueCaption, fieldValueNumber, groupCaption } from './captions.ts';
 import { localDate, localNumber } from './formats.ts';
+import { whereValuesOf } from './recording.ts';
 import type { Recording, RecordingStep, StagingHints } from './recording.ts';
-import { fieldOfStep, loadSymbolIndex } from './symbols.ts';
-import type { SymbolIndex } from './symbols.ts';
+import { fieldOfStep, loadSymbolIndex, pageOfStep } from './symbols.ts';
+import type { PageSymbols, SymbolIndex } from './symbols.ts';
 import { loadTranslations, SOURCE_LANGUAGE } from './translations.ts';
 import type { Translations } from './translations.ts';
 
@@ -15,6 +16,9 @@ import type { Translations } from './translations.ts';
  *
  * The same holds for numbers and dates: Business Central reads them by the region of the user, so
  * the values a recording gives to number and date fields are put in the region's form.
+ *
+ * A row picked by a value is found by what its cells show, so a caption that names a row is put
+ * in the language too.
  */
 
 /** One value that was changed, for the log. */
@@ -23,8 +27,48 @@ export type LocalizedValue = { list: 'steps' | 'prepare'; step: number; field: s
 /** Field types whose value is a number the user types in the region's form. */
 const NUMBER_TYPES = new Set(['Decimal', 'Integer', 'BigInteger']);
 
+/**
+ * A value that names a row is what one of the row's cells shows, and the step does not say which
+ * column. When the value is a caption of an enum or option field of the page, and every such
+ * field gives it the same caption in the language, that caption is what the row shows. Returns
+ * the fields that agree and the caption, or undefined (a key, a text, or fields that disagree).
+ */
+function rowValueCaption(index: SymbolIndex, page: PageSymbols, value: string, translations: Translations): { fields: string[]; text: string } | undefined {
+  const fields: string[] = [];
+  const texts = new Set<string>();
+  for (const field of page.fields.keys()) {
+    const caption = fieldValueCaption(index, page, field, value, translations);
+    if (!caption?.translated) continue;
+    fields.push(field);
+    texts.add(caption.text);
+  }
+  if (texts.size !== 1) return undefined;
+  return { fields, text: [...texts][0]! };
+}
+
+/**
+ * A row pick by value with its captions in the language. The values as written are kept in
+ * `where.sourceValue`: the recorder looks for them when no row shows the language's.
+ */
+function localizeRowPick(step: RecordingStep, i: number, list: LocalizedValue['list'], index: SymbolIndex, translations: Translations, changes: LocalizedValue[]): RecordingStep {
+  const record = step['targetRecord'] as { relative?: unknown; where?: Record<string, unknown> } | undefined;
+  const values = record?.relative === undefined ? whereValuesOf(step) : undefined;
+  const page = values ? pageOfStep(step, index) : undefined;
+  if (!record?.where || !values || !page) return step;
+  const local = values.map((value) => {
+    const caption = rowValueCaption(index, page, value, translations);
+    if (!caption || caption.text === value) return value;
+    changes.push({ list, step: i, field: caption.fields.join(', '), from: value, to: caption.text });
+    return caption.text;
+  });
+  if (local.every((v, at) => v === values[at])) return step;
+  const wasList = Array.isArray(record.where['value']);
+  return { ...step, targetRecord: { ...record, where: { ...record.where, value: wasList ? local : local[0], sourceValue: record.where['value'] } } };
+}
+
 function localizeSteps(steps: RecordingStep[], list: LocalizedValue['list'], index: SymbolIndex, translations: Translations, changes: LocalizedValue[]): RecordingStep[] {
   return steps.map((step, i) => {
+    if (step.type === 'set-current-row') return localizeRowPick(step, i, list, index, translations, changes);
     if (step.type !== 'input' && step.type !== 'validate') return step;
     // A value typed into the filter pane too: a filter on an option column takes only the caption
     // of the client's language, and finds no row with another.
@@ -102,5 +146,9 @@ export function localizeFromPackages(rec: Recording, dirs: string[], language: s
   if (language.toLowerCase() === SOURCE_LANGUAGE.toLowerCase()) return { recording: rec, changes: [] };
   const index = loadSymbolIndex(dirs);
   const translations = loadTranslations(dirs, language);
+  // Without them every value would be played as written and fail somewhere in the recording.
+  if (translations.units.size === 0) {
+    throw new Error(`no ${language} captions in the symbol packages (${dirs.join(', ')}): the packages of the environment the video is recorded on must be there`);
+  }
   return { ...localizeRecording(rec, index, translations), hints: localizeHints(rec, index, translations) };
 }

@@ -173,3 +173,11 @@ describe('a page stays on screen before it closes', () => {
     expect(waitBeforeClose(undefined, 10_400)).toBe(0);
   });
 });
+
+describe('an input step on a field that cannot be edited', () => {
+  test("the engine's answer is recognized; another failure is not", async () => {
+    const { READ_ONLY_INPUT } = await import('../../src/video/recorder.ts');
+    expect(READ_ONLY_INPUT.test('Cannot input value into field because it is read-only.')).toBe(true);
+    expect(READ_ONLY_INPUT.test("Was expecting 'A' but got 'B'.")).toBe(false);
+  });
+});

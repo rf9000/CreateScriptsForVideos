@@ -203,6 +203,12 @@ Rules:
   followed by `page-shown` of the list page stops the recording. Use the `Lookup` shape only when
   the field cannot be typed into, or when the script's step is about the page the lookup opens
   (a setup list the viewer is meant to see).
+- A new record is stored only when the user enters something in it. A list opened from a record
+  (a card's action that shows "its" documents) is filtered on that record, and `New` there fills
+  the key from the filter and locks it: nothing is entered, so nothing is stored, and an action on
+  the new record then fails with "does not exist". When the next step after `New` is an action,
+  open the list on its own with `navigate` instead, so that the key is entered with an `input`
+  step, or enter another field of the new record first.
 - `page-closed` only notes that a page went away; it closes nothing. A lookup closes with its
   `LookupOk`. Any other page you leave (a card, before the next step on its list) needs a
   `close-page` step first, then its `page-closed`. Without it the card stays open and the next

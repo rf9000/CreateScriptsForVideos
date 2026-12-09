@@ -63,6 +63,19 @@ export function rowValuesOf(step: RecordingStep): string[] | undefined {
 }
 
 /**
+ * The values as the recording was written, when the step's values were put in another language
+ * (`where.sourceValue`, set by the localizing). A list can show the written text where the
+ * language's caption was expected: a caption with no translation, a value that is a key and only
+ * looks like a caption.
+ */
+export function sourceRowValuesOf(step: RecordingStep): string[] | undefined {
+  return rowValuesOf(step) === undefined ? undefined : whereValuesOf(step, 'sourceValue');
+}
+
+/** The pick failed because no row shows the values (not because several do, or the browser failed). */
+export const noRowShows = (error: string | undefined): boolean => error?.startsWith('row pick: no row shows') === true;
+
+/**
  * Pure: which of the rows read shows the values, in any grid. A row matches when it shows every
  * value, each exactly in one of its cells, trimmed: a prefix is no match, and a number is compared
  * as text ("10000" does not match "10,000"). Rows that show the values in their own case win; the

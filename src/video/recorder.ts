@@ -6,7 +6,7 @@ import { animateClick, injectCursor } from './cursor.ts';
 import { dismissTeachingTips, expandPages, findTarget, stage, typeVisibly, visibility } from './staging.ts';
 import { awaitFrame, errorText, openSession, play } from './bc-session.ts';
 import type { PlayResult } from './bc-session.ts';
-import { pickRowByValue, rowValuesOf } from './row-pick.ts';
+import { noRowShows, pickRowByValue, rowValuesOf, sourceRowValuesOf } from './row-pick.ts';
 import { answerDialog, formsText, readForms } from './dialog.ts';
 import { dialogStepOf, FILES_DIR, prepareRecording, uploadStepOf } from './recording.ts';
 import { giveFile } from './upload.ts';
@@ -98,6 +98,8 @@ const END_TAIL_MS = 1500;
 /** Quiet start on the first page, so the first narrated words don't land on the video's first frame. */
 export const LEAD_IN_MS = 500;
 const TYPE_DELAY_MS = 70;
+/** The engine's answer to an input step on a field that cannot be edited ("Cannot input value into field because it is read-only."). */
+export const READ_ONLY_INPUT = /cannot input value .*read-only/i;
 const PASSIVE = new Set(['page-shown', 'page-closed', 'validate', 'wait']);
 
 /** One step as its own recording; only the first slice carries start, or BC navigates back. */
@@ -389,7 +391,13 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
           entry.staging.push(committedByTyping ? 'typed and committed' : `typed, but the field shows "${shown ?? '?'}"; engine plays the step`);
         }
         if (rowValue !== undefined) {
-          const pick = await pickRowByValue(page, rowValue, entry.staging);
+          let pick = await pickRowByValue(page, rowValue, entry.staging);
+          // Values put in the video's language that no row shows: the list may show them as written.
+          const written = sourceRowValuesOf(step);
+          if (noRowShows(pick.error) && written) {
+            entry.staging.push(`${pick.error}; looking for the values as written`);
+            pick = await pickRowByValue(page, written, entry.staging);
+          }
           entry.error = pick.error;
           if (pick.cursor) entry.cursor = 'found';
         }
@@ -421,6 +429,19 @@ export async function recordDemo(opts: RecordOptions): Promise<RecordResult> {
                 delete entry.error;
               } else {
                 entry.staging.push(`checked again as the stored number ${stored}: ${second}`);
+              }
+            }
+            // A field that cannot be typed into may already hold the value: a new record opened
+            // from a list filtered on that field gets it from the filter and locks it. The same
+            // step as a check says whether the value is there; then nothing is left to enter.
+            if (entry.error && step.type === 'input' && READ_ONLY_INPUT.test(entry.error)) {
+              const check = await play(page, { ...sliceFor(opts.recording, index), steps: [{ ...step, type: 'validate', operation: '=' }] });
+              const second = errorText(check.error) ?? errorText(check.fileErrors);
+              if (!second) {
+                entry.staging.push('the field is read-only and already shows the value');
+                delete entry.error;
+              } else {
+                entry.staging.push(`the field is read-only; checked for the value: ${second}`);
               }
             }
           } catch (err) {

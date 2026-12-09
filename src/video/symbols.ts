@@ -463,17 +463,24 @@ export function lintRecordingNames(rec: Recording, index: SymbolIndex): string[]
  * set: it has no control on screen to stage, but its value is typed like any other.
  */
 export function fieldOfStep(step: RecordingStep, index: SymbolIndex, filters = false): { page: PageSymbols; field: string } | undefined {
-  const pageName = step.target?.find((t) => t['page'])?.['page'] as string | undefined;
   const target = step.target?.find((t) => t['field']);
   const field = target?.['field'] as string | undefined;
-  if (!pageName || !field || (!filters && target?.['scope'] === 'filter')) return undefined;
+  if (!field || (!filters && target?.['scope'] === 'filter')) return undefined;
+  const page = pageOfStep(step, index);
+  return page?.fields.has(field) ? { page, field } : undefined;
+}
+
+/** The page a step's target ends on: its first page, or the page of the last part it goes through. */
+export function pageOfStep(step: RecordingStep, index: SymbolIndex): PageSymbols | undefined {
+  const pageName = step.target?.find((t) => t['page'])?.['page'] as string | undefined;
+  if (!pageName) return undefined;
   let page = index.pages.get(pageName.toLowerCase());
   for (const t of step.target ?? []) {
     const part = t['part'] as string | undefined;
     const id = part ? page?.parts.get(part) : undefined;
     if (id !== undefined) page = pageById(index, id);
   }
-  return page?.fields.has(field) ? { page, field } : undefined;
+  return page;
 }
 
 /** FastTab of every field the recording touches, for the staging layer. */

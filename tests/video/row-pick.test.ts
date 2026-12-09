@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { chooseRow, confirmRow, rowValuesOf } from '../../src/video/row-pick.ts';
+import { chooseRow, confirmRow, noRowShows, rowValuesOf, sourceRowValuesOf } from '../../src/video/row-pick.ts';
 import type { RowFact } from '../../src/video/row-pick.ts';
 
 const rows: RowFact[] = [
@@ -97,6 +97,20 @@ describe('confirmRow', () => {
   test('a current row in another grid does not count', () => {
     const none = twoGrids.map((r) => (r.grid === 1 ? { ...r, current: false } : r));
     expect(confirmRow(none, 'PONTO-NEW', 1)).toBe('row pick: no row is current after the click');
+  });
+});
+
+describe('values as written, for a step put in another language', () => {
+  test('read from where.sourceValue; none on a step that was not changed', () => {
+    expect(sourceRowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: 'Beløb', sourceValue: 'Amount' } } })).toEqual(['Amount']);
+    expect(sourceRowValuesOf({ type: 'set-current-row', targetRecord: { where: { value: 'Amount' } } })).toBeUndefined();
+  });
+
+  test('only a pick that found no row is tried again', () => {
+    const none = chooseRow([], 'Beløb');
+    expect(noRowShows(none.ok ? undefined : none.error)).toBe(true);
+    expect(noRowShows('row pick: 2 rows show "Beløb"; name a value only one row has')).toBe(false);
+    expect(noRowShows(undefined)).toBe(false);
   });
 });
 

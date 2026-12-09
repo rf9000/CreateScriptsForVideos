@@ -49,7 +49,7 @@ const KNOWN_TYPES = new Set([
   'navigate', 'page-shown', 'page-closed', 'close-page', 'set-current-row', 'filter', 'input', 'focus', 'invoke', 'validate', 'wait', 'scope', 'include',
 ]);
 
-type TargetRecord = { relative?: unknown; where?: { value?: unknown } };
+type TargetRecord = { relative?: unknown; where?: { value?: unknown; sourceValue?: unknown } };
 const targetRecordOf = (step: RecordingStep): TargetRecord | undefined =>
   typeof step['targetRecord'] === 'object' && step['targetRecord'] !== null ? (step['targetRecord'] as TargetRecord) : undefined;
 
@@ -65,8 +65,9 @@ function valueText(value: unknown): string | undefined {
  * row that no single value tells apart (a list whose key has several fields). Each is a non-empty
  * string or a number, later compared as text. Undefined when there is none or one of them is not a value.
  */
-export function whereValuesOf(step: RecordingStep): string[] | undefined {
-  const value = targetRecordOf(step)?.where?.value;
+export function whereValuesOf(step: RecordingStep, as: 'value' | 'sourceValue' = 'value'): string[] | undefined {
+  const value = targetRecordOf(step)?.where?.[as];
+  if (value === undefined) return undefined;
   const list = Array.isArray(value) ? value : [value];
   const texts = list.map(valueText);
   if (texts.length === 0 || texts.some((t) => t === undefined)) return undefined;

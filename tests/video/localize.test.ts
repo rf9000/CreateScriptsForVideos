@@ -108,6 +108,31 @@ describe('fieldValueCaption', () => {
   });
 });
 
+describe('a row picked by a caption', () => {
+  const pick = (value: unknown, target: Record<string, unknown>[] = [{ page: 'Bank Account Card' }, { part: 'Lines' }, { page: 'Bank Lines' }, { repeater: 'Rows' }]): Recording =>
+    ({ steps: [{ type: 'set-current-row', target, targetRecord: { where: { value } } }] }) as unknown as Recording;
+  const where = (rec: Recording) => (rec.steps[0]!['targetRecord'] as { where: Record<string, unknown> }).where;
+
+  test('the caption is put in the language, the written value is kept', () => {
+    const { recording, changes } = localizeRecording(pick('Amount'), index, da);
+    expect(where(recording)).toEqual({ value: 'Beløb', sourceValue: 'Amount' });
+    expect(changes).toEqual([{ list: 'steps', step: 0, field: 'Line Type', from: 'Amount', to: 'Beløb' }]);
+  });
+
+  test('in a list of values only the captions change', () => {
+    const { recording } = localizeRecording(pick(['GIRO', 'Amount']), index, da);
+    expect(where(recording)).toEqual({ value: ['GIRO', 'Beløb'], sourceValue: ['GIRO', 'Amount'] });
+  });
+
+  test('a key, and a caption that two fields of the page translate differently, stay as written', () => {
+    const keyed = pick('GIRO');
+    expect(localizeRecording(keyed, index, da).recording.steps[0]).toBe(keyed.steps[0]!);
+    // On the card, "Tolerance Type" shows Beløb for Amount and "Own" shows Sum i alt.
+    const split = pick('Amount', [{ page: 'Bank Account Card' }, { repeater: 'Rows' }]);
+    expect(localizeRecording(split, index, da).recording.steps[0]).toBe(split.steps[0]!);
+  });
+});
+
 describe('localizeRecording', () => {
   const card = { page: 'Bank Account Card', runtimeRef: 'b1' };
   const rec: Recording = {
